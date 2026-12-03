@@ -1,627 +1,335 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, use } from "react";
-import { useRouter } from "next/navigation";
-import PageWrapper from "@/components/layout/PageWrapper";
-import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
+import { use, useState } from "react";
+import Link from "next/link";
+import useSWR from "swr";
+import { ArrowLeft, Plus, X } from "lucide-react";
+import { toast } from "sonner";
+import type { MedicalProfile, VisitRecord } from "@/components/ehr/types";
+import { DataCard } from "@/components/dashboard/DataCard";
+import { Field, ListField } from "@/components/forms/fields";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
+import { addDays, formatDay } from "@/lib/utils/time";
 
-export default function VisitRecordPage({
-  params,
-}: {
-  params: Promise<{ appointmentId: string }>;
-}) {
-  const router = useRouter();
+/*
+ * The doctor's write-up of one visit. The patient's allergies and key
+ * facts stay in view beside the form. The first save creates the record;
+ * later saves update it.
+ */
+
+type Appointment = {
+  _id: string;
+  date: string;
+  timeSlot: string;
+  status: string;
+  patientId: { _id: string; name: string } | null;
+  clinicId: { name: string } | null;
+};
+type Rx = NonNullable<VisitRecord["prescriptions"]>[number];
+
+const VITALS = [
+  { key: "bloodPressure", label: "Blood pressure (mmHg)", placeholder: "120/80", type: "text" },
+  { key: "temperature", label: "Temperature (°C)", placeholder: "37.0", type: "number" },
+  { key: "pulseRate", label: "Pulse (bpm)", placeholder: "72", type: "number" },
+  { key: "respiratoryRate", label: "Breaths per minute", placeholder: "16", type: "number" },
+  { key: "oxygenSaturation", label: "Oxygen saturation (%)", placeholder: "98", type: "number" },
+  { key: "weight", label: "Weight (kg)", placeholder: "70", type: "number" },
+] as const;
+const NOTES = [
+  { key: "chiefComplaint", label: "Complaint", rows: 2 },
+  { key: "diagnosis", label: "Diagnosis", rows: 2 },
+  { key: "clinicalNotes", label: "Clinical notes", rows: 5 },
+  { key: "treatmentPlan", label: "Treatment plan", rows: 3 },
+] as const;
+const EMPTY_RX: Rx = { medication: "", dosage: "", frequency: "", duration: "", instructions: "" };
+
+type VitalKey = (typeof VITALS)[number]["key"];
+type NoteKey = (typeof NOTES)[number]["key"];
+type Form = Record<VitalKey | NoteKey, string> & {
+  prescriptions: Rx[];
+  labTestsOrdered: string[];
+  followUpDate: string;
+  referral: string;
+};
+
+function toForm(r: VisitRecord | null): Form {
+  const vital = (key: VitalKey) => (r?.vitals?.[key] != null ? String(r.vitals[key]) : "");
+  return {
+    bloodPressure: vital("bloodPressure"),
+    temperature: vital("temperature"),
+    pulseRate: vital("pulseRate"),
+    respiratoryRate: vital("respiratoryRate"),
+    oxygenSaturation: vital("oxygenSaturation"),
+    weight: vital("weight"),
+    chiefComplaint: r?.chiefComplaint ?? "",
+    diagnosis: r?.diagnosis ?? "",
+    clinicalNotes: r?.clinicalNotes ?? "",
+    treatmentPlan: r?.treatmentPlan ?? "",
+    prescriptions: r?.prescriptions ?? [],
+    labTestsOrdered: r?.labTestsOrdered ?? [],
+    followUpDate: r?.followUpDate ? r.followUpDate.slice(0, 10) : "",
+    referral: r?.referral ?? "",
+  };
+}
+
+export default function VisitPage({ params }: { params: Promise<{ appointmentId: string }> }) {
   const { appointmentId } = use(params);
+  const appt = useSWR<{ appointment: Appointment }>(`/api/appointments/${appointmentId}`, fetcher);
+  const visit = useSWR<{ record: VisitRecord | null }>(`/api/ehr/visits/${appointmentId}`, fetcher, { revalidateOnFocus: false });
+  const appointment = appt.data?.appointment;
+  const error = appt.error ?? visit.error;
 
-  const [appointment, setAppointment] = useState<any>(null);
-  const [existing, setExisting] = useState<any>(null);
-  const [profile, setProfile] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button asChild variant="ghost" size="sm">
+          <Link href="/dashboard/appointments">
+            <ArrowLeft /> Appointments
+          </Link>
+        </Button>
+        {appointment && (
+          <p className="text-sm text-muted-foreground">
+            <span className="font-medium text-foreground">{appointment.patientId?.name ?? "Patient"}</span> · {formatDay(appointment.date)} ·{" "}
+            {appointment.timeSlot.slice(0, 5)}
+            {appointment.clinicId?.name && ` · ${appointment.clinicId.name}`}
+          </p>
+        )}
+      </div>
+
+      {error ? (
+        <p className="text-sm text-error-text" role="alert">
+          {error.message}
+        </p>
+      ) : !appointment || !visit.data ? (
+        <div className="space-y-4" aria-busy="true" aria-label="Loading visit">
+          <Skeleton className="h-40 w-full rounded-xl" />
+          <Skeleton className="h-80 w-full rounded-xl" />
+        </div>
+      ) : (
+        <VisitForm appointmentId={appointmentId} appointment={appointment} initial={visit.data.record} />
+      )}
+    </div>
+  );
+}
+
+function VisitForm({ appointmentId, appointment, initial }: { appointmentId: string; appointment: Appointment; initial: VisitRecord | null }) {
+  const patientId = appointment.patientId?._id;
+  const profile = useSWR<{ profile: MedicalProfile | null }>(patientId ? `/api/ehr/profile?patientId=${patientId}` : null, fetcher);
+  const [form, setForm] = useState(() => toForm(initial));
+  const [exists, setExists] = useState(!!initial);
+  const [rx, setRx] = useState<Rx>(EMPTY_RX);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }));
 
-  const [form, setForm] = useState({
-    chiefComplaint: "",
-    diagnosis: "",
-    clinicalNotes: "",
-    treatmentPlan: "",
-    vitals: {
-      bloodPressure: "",
-      temperature: "",
-      pulseRate: "",
-      respiratoryRate: "",
-      oxygenSaturation: "",
-      weight: "",
-    },
-    prescriptions: [] as any[],
-    labTestsOrdered: [] as string[],
-    followUpDate: "",
-    referral: "",
-  });
+  const missing = NOTES.filter((n) => !form[n.key].trim()).map((n) => n.label.toLowerCase());
+  const rxReady = !!(rx.medication.trim() && rx.dosage.trim() && rx.frequency.trim() && rx.duration.trim());
 
-  const [newLab, setNewLab] = useState("");
-  const [newRx, setNewRx] = useState({
-    medication: "",
-    dosage: "",
-    frequency: "",
-    duration: "",
-    instructions: "",
-  });
+  function addRx() {
+    if (!rxReady) return;
+    set("prescriptions", [...form.prescriptions, { ...rx, instructions: rx.instructions?.trim() || undefined }]);
+    setRx(EMPTY_RX);
+  }
 
-  useEffect(() => {
-    async function fetchData() {
-      try {
-        const [apptRes, visitRes] = await Promise.all([
-          fetch(`/api/appointments/${appointmentId}`),
-          fetch(`/api/ehr/visits/${appointmentId}`),
-        ]);
-
-        const apptData = await apptRes.json();
-        const visitData = await visitRes.json();
-
-        if (apptData.appointment) {
-          setAppointment(apptData.appointment);
-
-          // fetch patient's medical profile for reference
-          const profileRes = await fetch(
-            `/api/ehr/profile?patientId=${apptData.appointment.patientId?._id}`,
-          );
-          const profileData = await profileRes.json();
-          setProfile(profileData.profile);
-        }
-
-        if (visitData.record) {
-          setExisting(visitData.record);
-          setForm({
-            chiefComplaint: visitData.record.chiefComplaint || "",
-            diagnosis: visitData.record.diagnosis || "",
-            clinicalNotes: visitData.record.clinicalNotes || "",
-            treatmentPlan: visitData.record.treatmentPlan || "",
-            vitals: {
-              bloodPressure:
-                visitData.record.vitals?.bloodPressure?.toString() || "",
-              temperature:
-                visitData.record.vitals?.temperature?.toString() || "",
-              pulseRate: visitData.record.vitals?.pulseRate?.toString() || "",
-              respiratoryRate:
-                visitData.record.vitals?.respiratoryRate?.toString() || "",
-              oxygenSaturation:
-                visitData.record.vitals?.oxygenSaturation?.toString() || "",
-              weight: visitData.record.vitals?.weight?.toString() || "",
-            },
-            prescriptions: visitData.record.prescriptions || [],
-            labTestsOrdered: visitData.record.labTestsOrdered || [],
-            followUpDate: visitData.record.followUpDate
-              ? new Date(visitData.record.followUpDate)
-                  .toISOString()
-                  .split("T")[0]
-              : "",
-            referral: visitData.record.referral || "",
-          });
-        }
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchData();
-  }, [appointmentId]);
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function save() {
     setSaving(true);
     setError("");
-    setSuccess("");
-
+    const num = (v: string) => (v.trim() ? Number(v) : undefined);
     try {
-      const payload = {
-        appointmentId, // already a string from useParams
-        patientId:
-          typeof appointment?.patientId === "object"
-            ? appointment.patientId?._id?.toString()
-            : appointment?.patientId?.toString(),
-        ...form,
-        vitals: {
-          bloodPressure: form.vitals.bloodPressure || undefined,
-          temperature: form.vitals.temperature
-            ? Number(form.vitals.temperature)
-            : undefined,
-          pulseRate: form.vitals.pulseRate
-            ? Number(form.vitals.pulseRate)
-            : undefined,
-          respiratoryRate: form.vitals.respiratoryRate
-            ? Number(form.vitals.respiratoryRate)
-            : undefined,
-          oxygenSaturation: form.vitals.oxygenSaturation
-            ? Number(form.vitals.oxygenSaturation)
-            : undefined,
-          weight: form.vitals.weight ? Number(form.vitals.weight) : undefined,
-        },
-        followUpDate: form.followUpDate
-          ? new Date(form.followUpDate).toISOString()
-          : undefined,
-      };
-
-      const url = existing
-        ? `/api/ehr/visits/${appointmentId}`
-        : "/api/ehr/visits";
-      const method = existing ? "PATCH" : "POST";
-
-      const res = await fetch(url, {
-        method,
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
+      await api(exists ? `/api/ehr/visits/${appointmentId}` : "/api/ehr/visits", {
+        method: exists ? "PATCH" : "POST",
+        body: JSON.stringify({
+          appointmentId,
+          patientId,
+          chiefComplaint: form.chiefComplaint.trim(),
+          diagnosis: form.diagnosis.trim(),
+          clinicalNotes: form.clinicalNotes.trim(),
+          treatmentPlan: form.treatmentPlan.trim(),
+          vitals: {
+            bloodPressure: form.bloodPressure.trim() || undefined,
+            temperature: num(form.temperature),
+            pulseRate: num(form.pulseRate),
+            respiratoryRate: num(form.respiratoryRate),
+            oxygenSaturation: num(form.oxygenSaturation),
+            weight: num(form.weight),
+          },
+          prescriptions: form.prescriptions,
+          labTestsOrdered: form.labTestsOrdered,
+          followUpDate: form.followUpDate ? new Date(`${form.followUpDate}T00:00:00Z`).toISOString() : undefined,
+          referral: form.referral.trim() || undefined,
+        }),
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Failed to save");
-        return;
-      }
-
-      setSuccess("Visit record saved ✅");
-      setExisting(data.record);
-    } catch {
-      setError("Something went wrong");
+      setExists(true);
+      toast.success("Visit record saved");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not save. Please try again.");
     } finally {
       setSaving(false);
     }
   }
 
-  const inputClass =
-    "w-full border border-neutral-300 rounded px-3 py-2 text-sm text-black focus:outline-none focus:ring-2 focus:ring-primary-500";
-  const labelClass = "block text-sm font-medium text-neutral-700 mb-1";
-  const textareaClass = `${inputClass} resize-none`;
-
-  if (loading) return (
-    <PageWrapper>
-      <h2 className="text-xl font-bold text-neutral-800">
-        {existing ? "Edit Visit Record" : "New Visit Record"}
-      </h2>
-      <p className="text-neutral-500">Loading...</p>
-    </PageWrapper>
-  );
+  const p = profile.data?.profile;
 
   return (
-    <PageWrapper>
-      <div className="max-w-2xl">
-        <div className="flex items-center gap-3 mb-6">
-          <button
-            onClick={() => router.back()}
-            className="w-9 h-9 rounded-lg hover:bg-neutral-100 flex items-center justify-center transition-colors"
-          >
-            <ArrowBackOutlinedIcon
-              sx={{ fontSize: 20, color: "var(--color-text-secondary)" }}
-            />
-          </button>
-          <div>
-            <h2 className="text-xl font-bold text-neutral-800">
-              {existing ? "Edit Visit Record" : "New Visit Record"}
-            </h2>
-            {appointment && (
-              <p className="text-sm text-neutral-500 mt-0.5">
-                {appointment.patientId?.name} ·{" "}
-                {new Date(appointment.date).toDateString()} ·{" "}
-                {appointment.timeSlot} ·{" "}
-                {appointment.clinicId?.name || "Unknown Clinic"}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* patient profile summary for doc ref */}
-        {profile && (
-          <div className="bg-primary-50 border border-primary-200 rounded-lg p-4 mb-6">
-            <p className="text-xs font-semibold text-primary-700 uppercase tracking-wide mb-2">
-              Patient Health Summary
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs text-primary-800">
-              <p>
-                <span className="font-medium">Blood Group:</span>{" "}
-                {profile.bloodGroup || "—"}
-              </p>
-              <p>
-                <span className="font-medium">Genotype:</span>{" "}
-                {profile.genotype || "—"}
-              </p>
-              <p>
-                <span className="font-medium">Weight:</span>{" "}
-                {profile.weight ? `${profile.weight}kg` : "—"}
-              </p>
-            </div>
-            {profile.allergies?.length > 0 && (
-              <p className="text-xs text-red-700 mt-2">
-                ⚠️ <span className="font-medium">Allergies:</span>{" "}
-                {profile.allergies.join(", ")}
-              </p>
-            )}
-            {profile.chronicConditions?.length > 0 && (
-              <p className="text-xs text-orange-700 mt-1">
-                🏥 <span className="font-medium">Conditions:</span>{" "}
-                {profile.chronicConditions.join(", ")}
-              </p>
-            )}
-          </div>
-        )}
-
-        {error && (
-          <div className="bg-red-50 text-red-600 text-sm px-4 py-3 rounded mb-4">
-            {error}
-          </div>
-        )}
-        {success && (
-          <div className="bg-green-50 text-green-600 text-sm px-4 py-3 rounded mb-4">
-            {success}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-          <section className="bg-white border border-neutral-200 rounded-lg p-5">
-            <h3 className="text-sm font-semibold text-neutral-700 mb-4">
-              Vitals
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-              {[
-                {
-                  label: "Blood Pressure (mmHg)",
-                  key: "bloodPressure",
-                  placeholder: "120/80",
-                  type: "text",
-                },
-                {
-                  label: "Temperature (°C)",
-                  key: "temperature",
-                  placeholder: "37.0",
-                  type: "number",
-                },
-                {
-                  label: "Pulse Rate (bpm)",
-                  key: "pulseRate",
-                  placeholder: "72",
-                  type: "number",
-                },
-                {
-                  label: "Respiratory Rate",
-                  key: "respiratoryRate",
-                  placeholder: "16",
-                  type: "number",
-                },
-                {
-                  label: "O₂ Saturation (%)",
-                  key: "oxygenSaturation",
-                  placeholder: "98",
-                  type: "number",
-                },
-                {
-                  label: "Weight (kg)",
-                  key: "weight",
-                  placeholder: "70",
-                  type: "number",
-                },
-              ].map(({ label, key, placeholder, type }) => (
-                <div key={key}>
-                  <label className={labelClass}>{label}</label>
-                  <input
-                    type={type}
-                    value={(form.vitals as any)[key]}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        vitals: { ...form.vitals, [key]: e.target.value },
-                      })
-                    }
-                    className={inputClass}
-                    placeholder={placeholder}
-                  />
-                </div>
-              ))}
-            </div>
-          </section>
-          <section className="bg-white border border-neutral-200 rounded-lg p-5">
-            <h3 className="text-sm font-semibold text-neutral-700 mb-4">
-              Clinical Notes
-            </h3>
-            <div className="flex flex-col gap-4">
-              <div>
-                <label className={labelClass}>
-                  Chief Complaint{" "}
-                  <span className="text-red-500 text-sm">*</span>
-                </label>
-                <textarea
-                  value={form.chiefComplaint}
-                  onChange={(e) =>
-                    setForm({ ...form, chiefComplaint: e.target.value })
-                  }
-                  className={textareaClass}
-                  rows={2}
-                  placeholder="Patient's primary reason for visit in their own words"
-                  required
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+      <div className="order-2 space-y-4 lg:order-1">
+        <DataCard title="Vitals" description="Optional. Fill what you measured.">
+          <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">
+            {VITALS.map((v) => (
+              <Field key={v.key} id={v.key} label={v.label}>
+                <Input
+                  id={v.key}
+                  type={v.type}
+                  inputMode={v.type === "number" ? "decimal" : undefined}
+                  step="any"
+                  min={0}
+                  value={form[v.key]}
+                  onChange={(e) => set(v.key, e.target.value)}
+                  placeholder={v.placeholder}
                 />
-              </div>
-              <div>
-                <label className={labelClass}>
-                  Diagnosis <span className="text-red-500 text-sm">*</span>
-                </label>
-                <textarea
-                  value={form.diagnosis}
-                  onChange={(e) =>
-                    setForm({ ...form, diagnosis: e.target.value })
-                  }
-                  className={textareaClass}
-                  rows={2}
-                  placeholder="Doctor's diagnosis"
-                  required
-                />
-              </div>
-              <div>
-                <label className={labelClass}>
-                  Clinical Notes <span className="text-red-500 text-sm">*</span>
-                </label>
-                <textarea
-                  value={form.clinicalNotes}
-                  onChange={(e) =>
-                    setForm({ ...form, clinicalNotes: e.target.value })
-                  }
-                  className={textareaClass}
-                  rows={4}
-                  placeholder="Detailed clinical observations and findings"
-                  required
-                />
-              </div>
-              <div>
-                <label className={labelClass}>
-                  Treatment Plan <span className="text-red-500 text-sm">*</span>
-                </label>
-                <textarea
-                  value={form.treatmentPlan}
-                  onChange={(e) =>
-                    setForm({ ...form, treatmentPlan: e.target.value })
-                  }
-                  className={textareaClass}
-                  rows={3}
-                  placeholder="Recommended treatment and next steps"
-                  required
-                />
-              </div>
-            </div>
-          </section>
-          <section className="bg-white border border-neutral-200 rounded-lg p-5">
-            <h3 className="text-sm font-semibold text-neutral-700 mb-4">
-              Prescriptions
-            </h3>
-            {form.prescriptions.map((rx: any, i: number) => (
-              <div
-                key={i}
-                className="flex items-start justify-between bg-neutral-50 rounded p-3 mb-2"
-              >
-                <div>
-                  <p className="text-sm font-medium text-neutral-800">
-                    {rx.medication}
-                  </p>
-                  <p className="text-xs text-neutral-500">
-                    {rx.dosage} · {rx.frequency} · {rx.duration}
-                  </p>
-                  {rx.instructions && (
-                    <p className="text-xs text-neutral-400">
-                      {rx.instructions}
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setForm({
-                      ...form,
-                      prescriptions: form.prescriptions.filter(
-                        (_, idx) => idx !== i,
-                      ),
-                    })
-                  }
-                  className="text-red-400 hover:text-red-600 text-sm ml-2"
-                >
-                  Remove
-                </button>
-              </div>
+              </Field>
             ))}
-            <div className="border border-dashed border-neutral-300 rounded p-4 mt-2">
-              <p className="text-xs text-neutral-500 mb-3 font-medium">
-                Add Prescription
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                {[
-                  {
-                    label: "Medication",
-                    key: "medication",
-                    placeholder: "e.g. Amoxicillin",
-                  },
-                  { label: "Dosage", key: "dosage", placeholder: "e.g. 500mg" },
-                  {
-                    label: "Frequency",
-                    key: "frequency",
-                    placeholder: "e.g. Twice daily",
-                  },
-                  {
-                    label: "Duration",
-                    key: "duration",
-                    placeholder: "e.g. 7 days",
-                  },
-                ].map(({ label, key, placeholder }) => (
-                  <div key={key}>
-                    <label className="block text-xs text-neutral-600 mb-1">
-                      {label}
-                    </label>
-                    <input
-                      type="text"
-                      value={(newRx as any)[key]}
-                      onChange={(e) =>
-                        setNewRx({ ...newRx, [key]: e.target.value })
-                      }
-                      className={inputClass}
-                      placeholder={placeholder}
-                    />
-                  </div>
-                ))}
-                <div className="col-span-2">
-                  <label className="block text-xs text-neutral-600 mb-1">
-                    Instructions (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={newRx.instructions}
-                    onChange={(e) =>
-                      setNewRx({ ...newRx, instructions: e.target.value })
-                    }
-                    className={inputClass}
-                    placeholder="e.g. Take after meals"
-                  />
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (
-                    !newRx.medication ||
-                    !newRx.dosage ||
-                    !newRx.frequency ||
-                    !newRx.duration
-                  )
-                    return;
-                  setForm({
-                    ...form,
-                    prescriptions: [...form.prescriptions, { ...newRx }],
-                  });
-                  setNewRx({
-                    medication: "",
-                    dosage: "",
-                    frequency: "",
-                    duration: "",
-                    instructions: "",
-                  });
-                }}
-                className="mt-3 text-sm bg-primary-600 text-white px-4 py-1.5 rounded hover:bg-primary-700 transition"
-              >
-                + Add Prescription
-              </button>
-            </div>
-          </section>
-          <section className="bg-white border border-neutral-200 rounded-lg p-5">
-            <h3 className="text-sm font-semibold text-neutral-700 mb-4">
-              Lab Tests Ordered
-            </h3>
-            <div className="flex gap-2 mb-3">
-              <input
-                type="text"
-                value={newLab}
-                onChange={(e) => setNewLab(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    if (!newLab.trim()) return;
-                    setForm({
-                      ...form,
-                      labTestsOrdered: [...form.labTestsOrdered, newLab.trim()],
-                    });
-                    setNewLab("");
-                  }
-                }}
-                className={inputClass}
-                placeholder="e.g. Full Blood Count — press Enter to add"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!newLab.trim()) return;
-                  setForm({
-                    ...form,
-                    labTestsOrdered: [...form.labTestsOrdered, newLab.trim()],
-                  });
-                  setNewLab("");
-                }}
-                className="px-3 py-2 bg-primary-600 text-white rounded text-sm hover:bg-primary-700"
-              >
-                Add
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {form.labTestsOrdered.map((lab: string, i: number) => (
-                <span
-                  key={i}
-                  className="flex items-center gap-1 bg-primary-50 text-primary-700 text-xs px-2 py-1 rounded-full"
-                >
-                  {lab}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setForm({
-                        ...form,
-                        labTestsOrdered: form.labTestsOrdered.filter(
-                          (_, idx) => idx !== i,
-                        ),
-                      })
-                    }
-                    className="hover:text-primary-900"
+          </div>
+        </DataCard>
+
+        <DataCard title="Notes" description="All four are needed to save.">
+          <div className="space-y-4">
+            {NOTES.map((n) => (
+              <Field key={n.key} id={n.key} label={n.label} required>
+                <Textarea id={n.key} rows={n.rows} maxLength={n.key === "clinicalNotes" || n.key === "treatmentPlan" ? 5000 : 2000} value={form[n.key]} onChange={(e) => set(n.key, e.target.value)} />
+              </Field>
+            ))}
+          </div>
+        </DataCard>
+
+        <DataCard title="Prescriptions">
+          {form.prescriptions.length > 0 && (
+            <ul className="mb-4 divide-y divide-border rounded-lg border border-border">
+              {form.prescriptions.map((item, i) => (
+                <li key={`${item.medication}-${i}`} className="flex items-start justify-between gap-3 px-3 py-2 text-sm">
+                  <span>
+                    <span className="font-medium">{item.medication}</span>{" "}
+                    <span className="text-muted-foreground">
+                      {item.dosage} · {item.frequency} · {item.duration}
+                      {item.instructions && ` · ${item.instructions}`}
+                    </span>
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove ${item.medication}`}
+                    onClick={() => set("prescriptions", form.prescriptions.filter((_, k) => k !== i))}
                   >
-                    ✕
-                  </button>
-                </span>
+                    <X />
+                  </Button>
+                </li>
               ))}
+            </ul>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {(
+              [
+                ["medication", "Medicine", "Amoxicillin 500mg"],
+                ["dosage", "Dose", "1 capsule"],
+                ["frequency", "How often", "Three times daily"],
+                ["duration", "For how long", "7 days"],
+              ] as const
+            ).map(([key, label, placeholder]) => (
+              <Field key={key} id={`rx-${key}`} label={label}>
+                <Input id={`rx-${key}`} maxLength={key === "medication" ? 200 : 100} value={rx[key]} onChange={(e) => setRx({ ...rx, [key]: e.target.value })} placeholder={placeholder} />
+              </Field>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex-1">
+              <Field id="rx-instructions" label="Instructions (optional)">
+                <Input id="rx-instructions" maxLength={1000} value={rx.instructions ?? ""} onChange={(e) => setRx({ ...rx, instructions: e.target.value })} placeholder="Take after food" />
+              </Field>
             </div>
-          </section>
+            <Button type="button" variant="outline" onClick={addRx} disabled={!rxReady}>
+              <Plus /> Add medicine
+            </Button>
+          </div>
+        </DataCard>
 
-          <section className="bg-white border border-neutral-200 rounded-lg p-5">
-            <h3 className="text-sm font-semibold text-neutral-700 mb-4">
-              Follow Up & Referral
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-              <div>
-                <label className={labelClass}>Follow-Up Date</label>
-                <input
-                  type="date"
-                  value={form.followUpDate}
-                  onChange={(e) =>
-                    setForm({ ...form, followUpDate: e.target.value })
-                  }
-                  className={inputClass}
-                  min={new Date().toISOString().split("T")[0]}
-                />
-              </div>
-              <div>
-                <label className={labelClass}>Referral</label>
-                <input
-                  type="text"
-                  value={form.referral}
-                  onChange={(e) =>
-                    setForm({ ...form, referral: e.target.value })
-                  }
-                  className={inputClass}
-                  placeholder="e.g. Referred to Cardiologist"
-                />
-              </div>
+        <DataCard title="Tests and next steps">
+          <div className="space-y-4">
+            <ListField
+              id="labTests"
+              label="Lab tests ordered"
+              placeholder="For example: full blood count"
+              tone="bg-info-light text-info-text"
+              items={form.labTestsOrdered}
+              onChange={(items) => set("labTestsOrdered", items)}
+            />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="followUpDate" label="Follow-up date (optional)">
+                <Input id="followUpDate" type="date" min={addDays(appointment.date.slice(0, 10), 1)} value={form.followUpDate} onChange={(e) => set("followUpDate", e.target.value)} />
+              </Field>
+              <Field id="referral" label="Referral (optional)">
+                <Input id="referral" maxLength={1000} value={form.referral} onChange={(e) => set("referral", e.target.value)} placeholder="For example: physiotherapy" />
+              </Field>
             </div>
-          </section>
+          </div>
+        </DataCard>
 
-          <button
-            type="submit"
-            disabled={
-              saving ||
-              !form.chiefComplaint ||
-              !form.diagnosis ||
-              !form.clinicalNotes ||
-              !form.treatmentPlan
-            }
-            className="w-full bg-primary-600 text-white py-2.5 rounded font-medium hover:bg-primary-700 disabled:opacity-50 transition"
-          >
-            {saving
-              ? "Saving..."
-              : existing
-                ? "Update Visit Record"
-                : "Save Visit Record"}
-          </button>
-        </form>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-4">
+          <p className={error ? "text-[13px] text-error-text" : "text-[13px] text-muted-foreground"} role={error ? "alert" : undefined}>
+            {error || (missing.length ? `Still needed: ${missing.join(", ")}.` : exists ? "Saved. Changes update the record." : "Ready to save.")}
+          </p>
+          <Button onClick={save} disabled={saving || missing.length > 0}>
+            {saving ? "Saving…" : exists ? "Save changes" : "Save visit record"}
+          </Button>
+        </div>
       </div>
-    </PageWrapper>
+
+      {/* What a doctor must not miss, in view while writing. */}
+      <DataCard title="Before you write" className="order-1 h-auto lg:sticky lg:top-4 lg:order-2">
+        {profile.error ? (
+          <p className="text-sm text-error-text">{profile.error.message}</p>
+        ) : !profile.data ? (
+          <Skeleton className="h-24 w-full" />
+        ) : !p ? (
+          <p className="text-sm text-muted-foreground">No health profile yet.</p>
+        ) : (
+          <div className="space-y-3 text-sm">
+            <div>
+              <p className="text-xs text-muted-foreground">Allergies</p>
+              <p className={p.allergies?.length ? "font-medium text-error-text" : ""}>{p.allergies?.length ? p.allergies.join(", ") : "None recorded"}</p>
+            </div>
+            <dl className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  ["Blood", p.bloodGroup],
+                  ["Genotype", p.genotype],
+                  ["Weight", p.weight ? `${p.weight} kg` : undefined],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="font-medium">{value || "–"}</dd>
+                </div>
+              ))}
+            </dl>
+            {!!p.chronicConditions?.length && (
+              <div>
+                <p className="text-xs text-muted-foreground">Long-term conditions</p>
+                <p>{p.chronicConditions.join(", ")}</p>
+              </div>
+            )}
+            {!!p.currentMedications?.length && (
+              <div>
+                <p className="text-xs text-muted-foreground">Current medicines</p>
+                <p>{p.currentMedications.map((m) => m.name).join(", ")}</p>
+              </div>
+            )}
+          </div>
+        )}
+      </DataCard>
+    </div>
   );
 }

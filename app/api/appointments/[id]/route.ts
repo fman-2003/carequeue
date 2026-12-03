@@ -4,12 +4,13 @@ import {
   assertSameOrigin,
   forbidden,
 } from "@/lib/auth/middleware";
-import { authorizeAppointment } from "@/lib/auth/access";
+import { authorizeAppointment, isPatientAtClinic } from "@/lib/auth/access";
 import { updateAppointmentSchema } from "@/lib/validations/appointment.schema";
 import {
-  getAppointment,
-  updateAppointment,
+  getAppointmentForViewer,
+  changeAppointmentStatus,
 } from "@/lib/services/appointment.service";
+import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { handleServiceError, readJson } from "@/lib/security/errors";
 
 type Params = { params: Promise<{ id: string }> };
@@ -20,23 +21,19 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   const { id } = await params;
 
-  /**
-   * Any signed-in account could previously read any appointment by id,
-   * which exposed the patient's and doctor's name, email, and phone.
-   * Access is now limited to the two participants and the staff of the
-   * clinic that owns the appointment.
-   */
+  // Only the patient, the doctor, or the clinic's admin may read it.
   const { error: accessError } = await authorizeAppointment(payload, id);
   if (accessError) return accessError;
 
   try {
-    const appointment = await getAppointment(id);
+    const appointment = await getAppointmentForViewer(id, payload);
     return NextResponse.json({ appointment });
   } catch (err) {
     return handleServiceError("appointments/[id] GET", err, 404);
   }
 }
 
+/** PATCH { status } — the only change allowed. */
 export async function PATCH(req: NextRequest, { params }: Params) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
@@ -46,21 +43,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const { id } = await params;
 
-  /**
-   * The previous handler checked roles but never checked *whose*
-   * appointment this was, so any patient could cancel a stranger's
-   * appointment and any doctor could mark someone else's as completed —
-   * which then fires WhatsApp notifications to those people.
-   */
-  const { appointment, error: accessError } = await authorizeAppointment(
-    payload,
-    id,
-  );
+  // Checks that this is the caller's own appointment, not just any one.
+  const { appointment, error: accessError } = await authorizeAppointment(payload, id);
   if (accessError) return accessError;
 
   if (payload.role === "admin") {
     return forbidden("Admins cannot modify appointments");
   }
+
+  const limited = enforceRateLimit(req, "appointment-update", RATE_LIMITS.write, payload.userId);
+  if (limited) return limited;
 
   try {
     const body = await readJson(req);
@@ -72,34 +64,21 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       );
     }
 
-    if (payload.role === "patient") {
-      // A patient may cancel their own appointment. Nothing else — in
-      // particular not marking it "completed", which is what unlocks the
-      // clinical record for that visit.
-      const onlyStatusChange =
-        Object.keys(parsed.data).length === 1 && parsed.data.status;
-
-      if (!onlyStatusChange || parsed.data.status !== "cancelled") {
-        return forbidden("Patients can only cancel their own appointments");
-      }
+    // A patient may cancel, nothing else. In particular not "completed",
+    // which is what unlocks the clinical record for that visit.
+    if (payload.role === "patient" && parsed.data.status !== "cancelled") {
+      return forbidden("Patients can only cancel their own appointments");
     }
 
-    if (payload.role === "receptionist") {
-      // Front desk schedules and cancels; clinical outcomes are the
-      // doctor's to record.
-      if (
-        parsed.data.status === "completed" ||
-        parsed.data.status === "no-show"
-      ) {
-        return forbidden(
-          "Only the attending doctor can close out an appointment",
-        );
-      }
+    // After a patient moves clinic, the old clinic can no longer act on them.
+    if (payload.role === "doctor" && !(await isPatientAtClinic(appointment.patientId, payload.clinicId))) {
+      return forbidden("This patient has moved to another clinic");
     }
 
-    const updated = await updateAppointment(
+    const updated = await changeAppointmentStatus(
       String(appointment._id),
-      parsed.data,
+      parsed.data.status,
+      payload.role === "patient" ? "patient" : "doctor",
     );
     return NextResponse.json({ appointment: updated });
   } catch (err) {

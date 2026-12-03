@@ -3,16 +3,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   connectDB: vi.fn(),
   user: { findOne: vi.fn(), create: vi.fn() },
-  clinic: { findOne: vi.fn(), findByIdAndUpdate: vi.fn() },
+  clinic: { findOne: vi.fn(), findByIdAndUpdate: vi.fn(), exists: vi.fn() },
+  inviteCode: { findOneAndUpdate: vi.fn(), updateOne: vi.fn() },
   signToken: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ connectDB: mocks.connectDB }));
 vi.mock("@/lib/models/User", () => ({ default: mocks.user }));
 vi.mock("@/lib/models/Clinic", () => ({ default: mocks.clinic }));
+vi.mock("@/lib/models/InviteCode", () => ({ default: mocks.inviteCode }));
 vi.mock("@/lib/auth/jwt", () => ({ signToken: mocks.signToken }));
 
 import { loginUser, signupUser } from "../auth.service";
+
+const patientInput = { name: "Ada", email: "ada@test.com", password: "secretpass1", role: "patient" as const, preferredLanguage: "en" as const };
+const doctorInput = { ...patientInput, role: "doctor" as const, inviteCode: "CQ-ABC123" };
+const claimResult = (value: unknown) => ({ lean: vi.fn().mockResolvedValue(value) });
 
 describe("auth service", () => {
   beforeEach(() => {
@@ -28,7 +34,7 @@ describe("auth service", () => {
       const duplicate = Object.assign(new Error("E11000 duplicate key"), { code: 11000 });
       mocks.user.create.mockRejectedValue(duplicate);
 
-      await expect(signupUser({ name: "Ada", email: "ada@test.com", password: "secretpass1", role: "patient" })).rejects.toThrow(
+      await expect(signupUser(patientInput)).rejects.toThrow(
         "Email or phone number already in use",
       );
     });
@@ -37,13 +43,49 @@ describe("auth service", () => {
       mocks.user.findOne.mockResolvedValue(null);
       mocks.user.create.mockResolvedValue({ _id: "user-1", name: "Ada", email: "ada@test.com", role: "patient" });
 
-      await expect(signupUser({ name: "Ada", email: "ada@test.com", password: "secretpass1", role: "patient" })).resolves.toEqual({
+      await expect(signupUser(patientInput)).resolves.toEqual({
         token: "signed-token",
         user: { id: "user-1", name: "Ada", email: "ada@test.com", role: "patient", clinicId: null },
       });
       // Fields are listed explicitly rather than spread, so nothing in the
       // request body can reach the model.
       expect(mocks.user.create).toHaveBeenCalledWith(expect.objectContaining({ clinicId: null, role: "patient" }));
+    });
+  });
+
+  describe("doctor signup with an invite code", () => {
+    it("claims the code in one conditional update and joins its clinic", async () => {
+      mocks.inviteCode.findOneAndUpdate.mockReturnValue(claimResult({ clinicId: "clinic-1", expiresAt: new Date() }));
+      mocks.clinic.exists.mockResolvedValue({ _id: "clinic-1" });
+      mocks.user.create.mockImplementation(async (doc) => ({ ...doc, _id: { toString: () => "doctor-1" }, clinicId: { toString: () => "clinic-1" } }));
+
+      const result = await signupUser(doctorInput);
+      expect(result.user.clinicId).toBe("clinic-1");
+      // Only an unused, unexpired code matches.
+      expect(mocks.inviteCode.findOneAndUpdate.mock.calls[0][0]).toMatchObject({ code: "CQ-ABC123", usedBy: null });
+    });
+
+    it("refuses a used or unknown code with one shared message", async () => {
+      mocks.inviteCode.findOneAndUpdate.mockReturnValue(claimResult(null));
+      await expect(signupUser(doctorInput)).rejects.toThrow("Invalid or already used invite code");
+      expect(mocks.user.create).not.toHaveBeenCalled();
+    });
+
+    it("gives the code back if the account cannot be created", async () => {
+      mocks.inviteCode.findOneAndUpdate.mockReturnValue(claimResult({ clinicId: "clinic-1", expiresAt: new Date() }));
+      mocks.clinic.exists.mockResolvedValue({ _id: "clinic-1" });
+      mocks.inviteCode.updateOne.mockResolvedValue({});
+      mocks.user.create.mockRejectedValue(Object.assign(new Error("dup"), { code: 11000 }));
+
+      await expect(signupUser(doctorInput)).rejects.toThrow("already in use");
+      expect(mocks.inviteCode.updateOne).toHaveBeenCalledWith(
+        expect.objectContaining({ code: "CQ-ABC123" }),
+        expect.objectContaining({ $set: expect.objectContaining({ usedBy: null }) }),
+      );
+    });
+
+    it("refuses a doctor with no code", async () => {
+      await expect(signupUser({ ...doctorInput, inviteCode: undefined })).rejects.toThrow("invite code");
     });
   });
 

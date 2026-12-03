@@ -15,11 +15,8 @@ export async function GET(req: NextRequest) {
     await connectDB();
 
     // Matched on adminId from the session, so an admin only ever reads
-    // their own clinic. Invite codes are excluded — they are issued and
-    // listed through /api/clinics/invite, and each one is a credential.
-    const clinic = await Clinic.findOne({ adminId: payload.userId })
-      .select("-inviteCodes")
-      .lean();
+    // their own clinic.
+    const clinic = await Clinic.findOne({ adminId: payload.userId }).lean();
 
     // not finding a clinic is not an error here as
     // it only means the admin has not created a clinic yet

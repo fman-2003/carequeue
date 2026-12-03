@@ -1,392 +1,225 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
-/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, useRef } from "react";
-import ConfirmModal from "@/components/ConfirmModal";
+import { useEffect, useRef, useState } from "react";
+import useSWR from "swr";
+import { CirclePlus, Hourglass } from "lucide-react";
+import { toast } from "sonner";
 import PageTour from "@/components/ui/PageTour";
+import { DataCard, EmptyNote } from "@/components/dashboard/DataCard";
+import { TimelineList } from "@/components/dashboard/Timeline";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { TOURS } from "@/lib/tour";
-import PageWrapper from "@/components/layout/PageWrapper";
+import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
+import { formatDay } from "@/lib/utils/time";
 
-// COUNTDOWN COMPONENT
-function Countdown({
-  expiresAt,
-  waitlistId,
-  onExpired,
-}: {
-  expiresAt: string;
-  waitlistId: string;
-  onExpired: () => void;
-}) {
-  const [timeLeft, setTimeLeft] = useState("");
-  const hasExpired = useRef(false);
+/*
+ * The patient's waitlist. Joining puts a confirmed booking in line for an
+ * earlier free time with the same doctor. When one opens, WhatsApp sends an
+ * offer that stays open for a short time (the countdown here). The list
+ * refreshes every 30 seconds to pick up offers.
+ */
 
-  useEffect(() => {
-    async function handleExpiry() {
-      if (hasExpired.current) return;
-      hasExpired.current = true;
+type Entry = {
+  _id: string;
+  status: "waiting" | "notified";
+  place: number | null;
+  date: string;
+  timeSlot?: string;
+  expiresAt?: string;
+  doctorId: { _id: string; name: string } | null;
+  appointmentId: { _id: string } | string | null;
+};
+type Appointment = { _id: string; date: string; timeSlot: string; doctorId?: { name: string } | null };
 
-      await fetch(`/api/waitlist/${waitlistId}/expire`, {
-        method: "POST",
-      });
+const WAITLIST_URL = "/api/waitlist";
 
-      onExpired();
-    }
-
-    function calculate() {
-      const diff = new Date(expiresAt).getTime() - Date.now();
-
-      if (diff <= 0) {
-        setTimeLeft("Expired");
-        handleExpiry();
-        return;
-      }
-
-      const mins = Math.floor(diff / 60000);
-      const secs = Math.floor((diff % 60000) / 1000);
-      setTimeLeft(`${mins}m ${secs.toString().padStart(2, "0")}s`);
-    }
-
-    calculate();
-    const interval = setInterval(calculate, 1000);
-    return () => clearInterval(interval);
-  }, [expiresAt, waitlistId, onExpired]);
-
-  const isUrgent = timeLeft !== "Expired" && parseInt(timeLeft) < 10;
+export default function WaitlistPage() {
+  const { data, error, mutate } = useSWR<{ waitlist: Entry[] }>(WAITLIST_URL, fetcher, { refreshInterval: 30_000 });
+  const [joinOpen, setJoinOpen] = useState(false);
+  const entries = data?.waitlist ?? [];
 
   return (
-    <span
-      className={`font-mono text-sm font-bold ${
-        isUrgent ? "text-red-500" : "text-orange-500"
-      }`}
-    >
-      {timeLeft}
-    </span>
-  );
-}
+    <div className="space-y-4">
+      <PageTour tourId="patient-waitlist" steps={TOURS.patient.waitlist} />
 
-// JOIN WAITLIST MODAL
-function JoinWaitlistModal({
-  appointments,
-  onJoin,
-  onClose,
-  joining,
-  error,
-}: {
-  appointments: any[];
-  onJoin: (appointmentId: string) => void;
-  onClose: () => void;
-  joining: boolean;
-  error: string;
-}) {
-  const [selected, setSelected] = useState("");
-
-  return (
-    <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
-      <div className="bg-white rounded-2xl shadow-strong p-4 sm:p-6 w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="font-bold text-gray-800">Join Waitlist</h3>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 text-lg leading-none"
-          >
-            ✕
-          </button>
-        </div>
-
-        <p className="text-sm text-gray-500 mb-4">
-          Select a confirmed appointment to join the waitlist for. If an earlier
-          slot opens up with your doctor, you will be notified via WhatsApp.
-        </p>
-
-        {error && <p className="text-red-500 text-sm mb-3">{error}</p>}
-
-        {appointments.length === 0 ? (
-          <p className="text-sm text-gray-400">
-            You have no confirmed appointments available to join a waitlist for.
-            Book and get a confirmation first.
+      <DataCard
+        title="Your waitlist"
+        description="Wait for an earlier time with your doctor. When one opens, WhatsApp sends you an offer to accept or decline."
+        action={
+          <Button size="sm" onClick={() => setJoinOpen(true)}>
+            <CirclePlus /> Join the waitlist
+          </Button>
+        }
+      >
+        {error && !data ? (
+          <p className="text-sm text-error-text" role="alert">
+            {error.message}
           </p>
+        ) : !data ? (
+          <div className="space-y-3" aria-busy="true" aria-label="Loading waitlist">
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
+          </div>
+        ) : entries.length === 0 ? (
+          <EmptyNote>You are not waiting for an earlier time.</EmptyNote>
         ) : (
-          <>
-            <div className="flex flex-col gap-2 mb-6">
-              {appointments.map((appt) => (
-                <button
-                  key={appt._id}
-                  onClick={() => setSelected(appt._id)}
-                  className={`text-left border rounded-lg px-4 py-3 transition ${
-                    selected === appt._id
-                      ? "border-blue-500 bg-blue-50"
-                      : "border-gray-200 hover:border-gray-300"
-                  }`}
-                >
-                  <p className="text-sm font-medium text-gray-800">
-                    Dr. {appt.doctorId?.name || "—"}
-                  </p>
-                  <p className="text-xs text-gray-500 mt-0.5">
-                    {new Date(appt.date).toDateString()} · {appt.timeSlot}
-                  </p>
-                  <span className="inline-block mt-1 px-2 py-0.5 bg-green-100 text-green-700 text-xs rounded-full">
-                    confirmed
-                  </span>
-                </button>
-              ))}
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                onClick={onClose}
-                className="flex-1 border border-gray-300 text-gray-600 py-2 rounded text-sm hover:bg-gray-50 transition"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => selected && onJoin(selected)}
-                disabled={!selected || joining}
-                className="flex-1 bg-blue-600 text-white py-2 rounded text-sm font-medium hover:bg-blue-700 disabled:opacity-50 transition"
-              >
-                {joining ? "Joining..." : "Join Waitlist"}
-              </button>
-            </div>
-          </>
+          <TimelineList
+            items={entries.map((e) => ({
+              id: e._id,
+              when: e.place ? `#${e.place}` : "Offer",
+              title: e.doctorId?.name ?? "Your doctor",
+              detail: `Your visit: ${formatDay(e.date)}${e.timeSlot ? ` · ${e.timeSlot.slice(0, 5)}` : ""}`,
+              aside:
+                e.status === "notified" && e.expiresAt ? (
+                  <Countdown expiresAt={e.expiresAt} waitlistId={e._id} onExpired={() => mutate()} />
+                ) : (
+                  <Badge variant="secondary">
+                    <Hourglass /> Waiting
+                  </Badge>
+                ),
+            }))}
+          />
         )}
-      </div>
+      </DataCard>
+
+      <JoinDialog
+        open={joinOpen}
+        onOpenChange={setJoinOpen}
+        waitingFor={new Set(entries.map((e) => String(typeof e.appointmentId === "string" ? e.appointmentId : e.appointmentId?._id)))}
+        onJoined={() => mutate()}
+      />
     </div>
   );
 }
 
-// MAIN PAGE
-export default function WaitlistPage() {
-  const [waitlist, setWaitlist] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [showModal, setShowModal] = useState(false);
-  const [confirmedAppts, setConfirmedAppts] = useState<any[]>([]);
-  const [joining, setJoining] = useState(false);
-  const [joinError, setJoinError] = useState("");
-
-  async function fetchWaitlist() {
-    try {
-      const res = await fetch("/api/waitlist");
-      const data = await res.json();
-
-      if (data.error) {
-        setError(data.error);
-        return;
-      }
-
-      const active = (data.waitlist || []).filter((e: any) =>
-        ["waiting", "notified"].includes(e.status),
-      );
-      setWaitlist(active);
-    } catch {
-      setError("Something went wrong");
-    } finally {
-      setLoading(false);
-    }
-  }
+/** Time left on an offer. At zero it tells the server the offer lapsed, once. */
+function Countdown({ expiresAt, waitlistId, onExpired }: { expiresAt: string; waitlistId: string; onExpired: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  const fired = useRef(false);
+  const left = new Date(expiresAt).getTime() - now;
+  const expired = left <= 0;
 
   useEffect(() => {
-    fetchWaitlist();
+    if (expired) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [expired]);
 
-    // poll every 30 seconds to pick up status changes
-    const interval = setInterval(fetchWaitlist, 30000);
-    return () => clearInterval(interval);
-  }, []);
+  useEffect(() => {
+    if (!expired || fired.current) return;
+    fired.current = true;
+    api(`/api/waitlist/${waitlistId}/expire`, { method: "POST" })
+      .catch(() => {})
+      .finally(onExpired);
+  }, [expired, waitlistId, onExpired]);
 
-  async function handleOpenModal() {
-    setJoinError("");
+  const mins = Math.max(0, Math.floor(left / 60_000));
+  const secs = Math.max(0, Math.floor((left % 60_000) / 1000));
+  return (
+    <Badge className={left < 10 * 60_000 ? "bg-error-light text-error-text" : "bg-warning-light text-warning-text"}>
+      {expired ? (
+        "Offer ended"
+      ) : (
+        <>
+          Offer ends in{" "}
+          <span className="font-mono tabular-nums">
+            {mins}:{String(secs).padStart(2, "0")}
+          </span>
+        </>
+      )}
+    </Badge>
+  );
+}
 
+/** Pick one confirmed, upcoming booking to put in line. */
+function JoinDialog({
+  open,
+  onOpenChange,
+  waitingFor,
+  onJoined,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  waitingFor: Set<string>;
+  onJoined: () => void;
+}) {
+  // Fetched only while the dialog is open: upcoming confirmed bookings.
+  const { data, error } = useSWR<{ items: Appointment[] }>(
+    open ? "/api/appointments?scope=upcoming&status=confirmed&limit=50&sort=oldest" : null,
+    fetcher,
+  );
+  const [choice, setChoice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const eligible = (data?.items ?? []).filter((a) => !waitingFor.has(a._id));
+
+  async function join() {
+    setBusy(true);
     try {
-      const [apptRes, waitlistRes] = await Promise.all([
-        fetch("/api/appointments"),
-        fetch("/api/waitlist"),
-      ]);
-
-      const apptData = await apptRes.json();
-      const waitlistData = await waitlistRes.json();
-
-      const activeWaitlistApptIds = new Set(
-        (waitlistData.waitlist || [])
-          .filter((e: any) => ["waiting", "notified"].includes(e.status))
-          .map((e: any) => e.appointmentId?.toString()),
-      );
-
-      const eligible = (apptData.appointments || []).filter(
-        (a: any) =>
-          a.status === "confirmed" &&
-          new Date(a.date) > new Date() &&
-          !activeWaitlistApptIds.has(a._id?.toString()),
-      );
-
-      setConfirmedAppts(eligible);
-      setShowModal(true);
-    } catch {
-      setJoinError("Failed to load appointments");
-    }
-  }
-
-  async function handleJoin(appointmentId: string) {
-    setJoining(true);
-    setJoinError("");
-
-    try {
-      const res = await fetch("/api/waitlist", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ appointmentId }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setJoinError(data.error || "Failed to join waitlist");
-        return;
-      }
-
-      setShowModal(false);
-      await fetchWaitlist();
-    } catch {
-      setJoinError("Something went wrong");
+      await api(WAITLIST_URL, { method: "POST", body: JSON.stringify({ appointmentId: choice }) });
+      toast.success("You are on the waitlist. We'll message you on WhatsApp if a time opens.");
+      setChoice("");
+      onOpenChange(false);
+      onJoined();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not join the waitlist. Please try again.");
     } finally {
-      setJoining(false);
+      setBusy(false);
     }
   }
-
-  if (loading)
-    return (
-      <PageWrapper>
-        <p className="text-gray-500">Loading waitlist...</p>
-      </PageWrapper>
-    );
-  if (error)
-    return (
-      <PageWrapper>
-        <p className="text-red-500">{error}</p>
-      </PageWrapper>
-    );
 
   return (
-    <PageWrapper>
-      <PageTour tourId="patient-waitlist" steps={TOURS.patient.waitlist} />
-      <div className="flex items-center justify-between mb-2">
-        <button
-          onClick={handleOpenModal}
-          className="bg-blue-600 text-white text-sm px-4 py-2 rounded hover:bg-blue-700 transition"
-        >
-          + Join Waitlist
-        </button>
-      </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Join the waitlist</DialogTitle>
+          <DialogDescription>Choose the booking you would like to move earlier.</DialogDescription>
+        </DialogHeader>
 
-      <p className="text-sm text-gray-500 mb-6">
-        Join the waitlist for a confirmed appointment. If an earlier slot opens
-        up with your doctor, you will be notified via WhatsApp and have 45
-        minutes to accept or decline.
-      </p>
-
-      {waitlist.length === 0 ? (
-        <div className="bg-white border border-gray-200 rounded-lg p-8 text-center">
-          <p className="text-gray-400 text-sm">
-            You are not on any waitlist currently.
+        {error ? (
+          <p className="text-sm text-error-text">{error.message}</p>
+        ) : !data ? (
+          <div className="space-y-2" aria-busy="true" aria-label="Loading bookings">
+            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-14 w-full" />
+          </div>
+        ) : eligible.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            You have no confirmed upcoming booking to wait with. A booking can join once the clinic confirms it.
           </p>
-          <p className="text-gray-400 text-xs mt-1">
-            Click &quot;Join Waitlist&apos; to get notified when an earlier slot
-            opens up for a confirmed appointment.
-          </p>
-        </div>
-      ) : (
-        <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 border-b border-gray-200">
-              <tr>
-                {[
-                  "Position",
-                  "Doctor",
-                  "My Appointment",
-                  "Time Slot",
-                  "Status",
-                  "Offer Expires",
-                ].map((h) => (
-                  <th
-                    key={h}
-                    className="text-left px-4 py-3 text-gray-600 font-medium"
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {waitlist.map((entry) => (
-                <tr
-                  key={entry._id}
-                  className="border-b border-gray-100 hover:bg-gray-50"
-                >
-                  <td className="px-4 py-3 font-bold text-blue-600">
-                    #{entry.position}
-                  </td>
-                  <td className="px-4 py-3 text-gray-800">
-                    {entry.doctorId?.name || "—"}
-                  </td>
-                  <td className="px-4 py-3 text-gray-600">
-                    {new Date(entry.date).toDateString()}
-                  </td>
-                  <td className="px-4 py-3 text-gray-600">
-                    {entry.timeSlot || "—"}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`px-2 py-1 rounded-full text-xs font-medium ${
-                        entry.status === "notified"
-                          ? "bg-orange-100 text-orange-600"
-                          : "bg-gray-100 text-gray-600"
-                      }`}
-                    >
-                      {entry.status}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    {entry.status === "notified" && entry.expiresAt ? (
-                      <Countdown
-                        expiresAt={entry.expiresAt}
-                        waitlistId={entry._id}
-                        onExpired={fetchWaitlist}
-                      />
-                    ) : (
-                      <span className="text-gray-400 text-xs">—</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+        ) : (
+          <RadioGroup value={choice} onValueChange={setChoice} className="max-h-72 gap-2 overflow-y-auto">
+            {eligible.map((a) => (
+              <Label
+                key={a._id}
+                htmlFor={`wl-${a._id}`}
+                className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3 font-normal has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent"
+              >
+                <RadioGroupItem id={`wl-${a._id}`} value={a._id} />
+                <span>
+                  <span className="block font-medium">{a.doctorId?.name ?? "Your doctor"}</span>
+                  <span className="text-[13px] text-muted-foreground">
+                    {formatDay(a.date)} · {a.timeSlot.slice(0, 5)}
+                  </span>
+                </span>
+              </Label>
+            ))}
+          </RadioGroup>
+        )}
 
-      {/* Rejoin waitlist. future feature */}
-      <div className="mt-6">
-        <button
-          disabled
-          title="Available after accepting an earlier slot offer"
-          className="text-sm px-4 py-2 border border-gray-200 text-gray-400 rounded cursor-not-allowed"
-        >
-          Rejoin Waitlist
-        </button>
-        <p className="text-xs text-gray-400 mt-1">
-          Available after accepting an earlier slot offer.
-        </p>
-      </div>
-
-      {showModal && (
-        <JoinWaitlistModal
-          appointments={confirmedAppts}
-          onJoin={handleJoin}
-          onClose={() => setShowModal(false)}
-          joining={joining}
-          error={joinError}
-        />
-      )}
-    </PageWrapper>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+          <Button onClick={join} disabled={!choice || busy}>
+            {busy ? "Joining…" : "Join the waitlist"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -3,10 +3,9 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import Link from "next/link";
 import Image from "next/image";
-import { cacheSessionHint } from "@/lib/auth/getSession";
+import { ArrowLeft } from "lucide-react";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -17,7 +16,7 @@ export default function SignupPage() {
     password: "",
     confirm: "",
     phone: "",
-    role: "patient" as "patient" | "doctor" | "admin" | "receptionist",
+    role: "patient" as "patient" | "doctor" | "admin",
     inviteCode: "",
   });
   const [error, setError] = useState("");
@@ -72,9 +71,7 @@ export default function SignupPage() {
         );
         return;
       }
-      // Session cookie is set by the server; keep only display fields.
-      cacheSessionHint(data.user);
-      router.push("/dashboard");
+      // Session cookie is set by the server; keep only display fields.      router.push("/dashboard");
     } catch {
       setError("Something went wrong. Please try again.");
     } finally {
@@ -100,8 +97,8 @@ export default function SignupPage() {
           onClick={() => router.push("/")}
           className="w-9 h-9 hover:text-neutral-500 flex items-center justify-center transition-colors"
         >
-          <ArrowBackOutlinedIcon
-            sx={{ fontSize: 20, color: "var(--color-text-neutral)" }}
+          <ArrowLeft
+            className="size-5 text-muted-foreground"
           />{" "}
           Back
         </button>
@@ -167,7 +164,6 @@ export default function SignupPage() {
             >
               <option value="patient">Patient</option>
               <option value="doctor">Doctor</option>
-              {/* <option value="receptionist">Receptionist</option> */}
               <option value="admin">Clinic Admin</option>
             </select>
             <p className="text-xs text-neutral-400 mt-1">
@@ -175,13 +171,11 @@ export default function SignupPage() {
                 "Book appointments and manage your health visits."}
               {form.role === "doctor" &&
                 "Manage your schedule and patient appointments."}
-              {/* {form.role === "receptionist" &&
-                "Book and manage appointments on behalf of doctors and patients."} */}
               {form.role === "admin" &&
                 "Create and manage your clinic. You will set up your clinic after signing up."}
             </p>
           </div>
-          {(form.role === "doctor" || form.role === "receptionist") && (
+          {form.role === "doctor" && (
             <div>
               <label className="block text-sm font-medium text-neutral-700 mb-1">
                 Invite Code

@@ -19,6 +19,7 @@ export async function GET(req: NextRequest) {
   const access = await resolvePatientAccess(
     payload,
     searchParams.get("patientId"),
+    "visits",
   );
   if (access.error) return access.error;
 

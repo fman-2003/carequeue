@@ -4,10 +4,9 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { cacheSessionHint } from "@/lib/auth/getSession";
-import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
 import Link from "next/link";
 import Image from "next/image";
+import { ArrowLeft } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -44,9 +43,7 @@ export default function LoginPage() {
       }
 
       // The session token arrives as an httpOnly cookie set by the
-      // server; only the display fields are kept client-side.
-      cacheSessionHint(data.user);
-      router.push("/dashboard");
+      // server; only the display fields are kept client-side.      router.push("/dashboard");
     } catch (err: any) {
       setError("Something went wrong. Please try again.");
     } finally {
@@ -70,8 +67,8 @@ export default function LoginPage() {
             onClick={() => router.push("/")}
             className="w-9 h-9 hover:text-neutral-500 flex items-center justify-center transition-colors"
           >
-            <ArrowBackOutlinedIcon
-              sx={{ fontSize: 20, color: "var(--color-text-neutral)" }}
+            <ArrowLeft
+              className="size-5 text-muted-foreground"
             />{" "}
             Back
           </button>

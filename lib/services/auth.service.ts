@@ -1,7 +1,9 @@
 import bcrypt from "bcryptjs";
+import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
 import Clinic from "@/lib/models/Clinic";
+import InviteCode from "@/lib/models/InviteCode";
 import { signToken } from "@/lib/auth/jwt";
 import { AppError } from "@/lib/security/errors";
 import { SignupInput, LoginInput } from "@/lib/validations/auth.schema";
@@ -17,74 +19,44 @@ const DUMMY_HASH = bcrypt.hashSync("carequeue-timing-equaliser", 12);
 export async function signupUser(data: SignupInput) {
   await connectDB();
 
-  let assignedClinicId: string | undefined;
+  // The id is made first so the invite code can be claimed for this exact
+  // account before the account exists.
+  const userId = new mongoose.Types.ObjectId();
+  let claimed: { clinicId: mongoose.Types.ObjectId; expiresAt: Date | null } | null = null;
 
-  if (data.role === "doctor" || data.role === "receptionist") {
+  if (data.role === "doctor") {
     if (!data.inviteCode) {
       throw new AppError(
-        "Doctors and receptionists must have an invite code from their clinic admin. Contact your clinic admin to get one.",
+        "Doctors need an invite code from their clinic admin. Contact your clinic admin to get one.",
         422,
       );
     }
 
     /**
-     * Claim the invite code atomically.
-     *
-     * The previous flow read the code, created the user, then marked the
-     * code used. Two signups racing on the same code both passed the read
-     * and both got a clinician account. A single findOneAndUpdate that
-     * matches on `isUsed: false` and flips it in the same operation means
-     * exactly one request can win.
-     *
-     * The role is matched here too, so a receptionist code cannot be
-     * redeemed for a doctor account (doctors can read every patient
-     * record in the clinic).
+     * Claim the code atomically: one update that only matches an unused,
+     * unexpired code, and marks it used in the same step. Two signups
+     * racing on one code cannot both win. Setting expiresAt to null keeps
+     * the used code (the TTL index skips nulls) as a record of who joined.
      */
     const now = new Date();
+    claimed = await InviteCode.findOneAndUpdate(
+      { code: data.inviteCode, role: "doctor", usedBy: null, expiresAt: { $gt: now } },
+      { $set: { usedBy: userId, usedAt: now, expiresAt: null } },
+      { returnDocument: "before", projection: { clinicId: 1, expiresAt: 1 } },
+    ).lean<{ clinicId: mongoose.Types.ObjectId; expiresAt: Date | null }>();
 
-    // Codes issued before expiry was introduced have no expiresAt and
-    // stay valid; new ones must still be inside their window.
-    const unexpired = { $or: [{ expiresAt: { $gt: now } }, { expiresAt: null }] };
-
-    const clinic = await Clinic.findOneAndUpdate(
-      {
-        inviteCodes: {
-          $elemMatch: {
-            code: data.inviteCode,
-            isUsed: false,
-            role: data.role,
-            ...unexpired,
-          },
-        },
-      },
-      { $set: { "inviteCodes.$[elem].isUsed": true } },
-      {
-        arrayFilters: [
-          {
-            "elem.code": data.inviteCode,
-            "elem.isUsed": false,
-            "elem.role": data.role,
-            $or: [{ "elem.expiresAt": { $gt: now } }, { "elem.expiresAt": null }],
-          },
-        ],
-        new: true,
-      },
-    );
-
-    if (!clinic) {
-      // Deliberately one message for "no such code", "already used", and
-      // "wrong role" — otherwise the endpoint confirms which codes exist.
-      throw new AppError(
-        "Invalid or already used invite code. Contact your clinic admin.",
-        422,
-      );
+    // One message for "no such code", "used" and "expired", so the
+    // endpoint does not confirm which codes exist.
+    const clinicOk = claimed && (await Clinic.exists({ _id: claimed.clinicId, isActive: true }));
+    if (!claimed || !clinicOk) {
+      if (claimed) await releaseInviteCode(data.inviteCode, userId, claimed.expiresAt);
+      throw new AppError("Invalid or already used invite code. Contact your clinic admin.", 422);
     }
-
-    assignedClinicId = clinic._id.toString();
   }
 
   try {
     const user = await User.create({
+      _id: userId,
       name: data.name,
       email: data.email,
       password: data.password,
@@ -93,17 +65,11 @@ export async function signupUser(data: SignupInput) {
       // key in the request body to the model, so any field added to the
       // schema later (isVerified, clinicId...) becomes settable at signup.
       role: data.role,
-      clinicId: assignedClinicId ?? null,
+      preferredLanguage: data.preferredLanguage,
+      // A doctor's clinic comes only from the invite code, and never
+      // changes after this. Admins get theirs when they create the clinic.
+      clinicId: claimed?.clinicId ?? null,
     });
-
-    // Link the redeemed code to the account that used it.
-    if (assignedClinicId && data.inviteCode) {
-      await Clinic.findByIdAndUpdate(
-        assignedClinicId,
-        { $set: { "inviteCodes.$[elem].usedBy": user._id } },
-        { arrayFilters: [{ "elem.code": data.inviteCode }] },
-      );
-    }
 
     const token = signToken({
       userId: user._id.toString(),
@@ -125,12 +91,8 @@ export async function signupUser(data: SignupInput) {
   } catch (err: unknown) {
     // Release the invite code if account creation failed, otherwise a
     // duplicate-email attempt permanently consumes a valid code.
-    if (assignedClinicId && data.inviteCode) {
-      await Clinic.findByIdAndUpdate(
-        assignedClinicId,
-        { $set: { "inviteCodes.$[elem].isUsed": false } },
-        { arrayFilters: [{ "elem.code": data.inviteCode }] },
-      ).catch(() => undefined);
+    if (claimed && data.inviteCode) {
+      await releaseInviteCode(data.inviteCode, userId, claimed.expiresAt).catch(() => undefined);
     }
 
     if (
@@ -143,6 +105,14 @@ export async function signupUser(data: SignupInput) {
 
     throw err;
   }
+}
+
+/** Puts a claimed code back the way it was. */
+function releaseInviteCode(code: string, userId: mongoose.Types.ObjectId, expiresAt: Date | null) {
+  return InviteCode.updateOne(
+    { code, usedBy: userId },
+    { $set: { usedBy: null, usedAt: null, expiresAt } },
+  );
 }
 
 export async function loginUser(data: LoginInput) {

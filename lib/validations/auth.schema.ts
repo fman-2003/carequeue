@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LANGUAGES } from "@/lib/constants";
 
 /**
  * bcrypt silently ignores everything past 72 bytes, so a 200-character
@@ -57,13 +58,11 @@ export const signupSchema = z
       .optional(),
     /**
      * `admin` here means "clinic owner registering their own clinic", and
-     * `patient` is self-service. `doctor` and `receptionist` are the
-     * privileged in-clinic roles and are gated on a single-use invite code
-     * issued by that clinic's admin — see auth.service.signupUser.
+     * `patient` is self-service. `doctor` is gated on a single-use invite
+     * code issued by that clinic's admin — see auth.service.signupUser.
      */
-    role: z
-      .enum(["admin", "doctor", "receptionist", "patient"])
-      .default("patient"),
+    role: z.enum(["admin", "doctor", "patient"]).default("patient"),
+    preferredLanguage: z.enum(LANGUAGES).default("en"),
     inviteCode: z
       .string()
       .trim()
@@ -72,17 +71,14 @@ export const signupSchema = z
       .optional(),
   })
   /**
-   * An invite code is only meaningful for the two invited roles. Rejecting
-   * it elsewhere keeps anyone from probing which codes are live by
+   * An invite code is only meaningful for a doctor. Rejecting it
+   * elsewhere keeps anyone from probing which codes are live by
    * attaching one to a patient signup.
    */
   .refine(
-    (data) =>
-      !data.inviteCode ||
-      data.role === "doctor" ||
-      data.role === "receptionist",
+    (data) => !data.inviteCode || data.role === "doctor",
     {
-      message: "Invite codes only apply to doctor and receptionist accounts",
+      message: "Invite codes only apply to doctor accounts",
       path: ["inviteCode"],
     },
   );

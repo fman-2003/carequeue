@@ -5,10 +5,8 @@ import {
   requireRole,
   requireClinic,
 } from "@/lib/auth/middleware";
-import { connectDB } from "@/lib/db";
-import Waitlist from "@/lib/models/Waitlist";
 import { joinWaitlistSchema } from "@/lib/validations/waitlist.schema";
-import { joinWaitlist } from "@/lib/services/waitlist.service";
+import { getWaitlist, joinWaitlist } from "@/lib/services/waitlist.service";
 import { handleServiceError, readJson } from "@/lib/security/errors";
 
 export async function GET(req: NextRequest) {
@@ -24,25 +22,8 @@ export async function GET(req: NextRequest) {
   if (clinicError) return clinicError;
 
   try {
-    await connectDB();
-
-    const filter: Record<string, unknown> = {
-      clinicId,
-      status: { $in: ["waiting", "notified"] },
-    };
-
-    if (payload.role === "patient") {
-      filter.patientId = payload.userId;
-    }
-
-    const waitlist = await Waitlist.find(filter)
-      // Doctors and front-desk staff need the contact number to call the
-      // patient; a patient viewing their own entry does not need anyone
-      // else's, and the filter above already limits them to their own.
-      .populate("patientId", "name phone")
-      .populate("doctorId", "name")
-      .sort({ position: 1 })
-      .lean();
+    // Patients see their own entries, doctors theirs, admins the clinic's.
+    const waitlist = await getWaitlist({ role: payload.role, userId: payload.userId, clinicId });
 
     return NextResponse.json({ waitlist });
   } catch (err) {

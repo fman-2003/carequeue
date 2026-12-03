@@ -29,6 +29,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   const { error: accessError } = await authorizeAppointment(
     payload,
     appointmentId,
+    { clinical: true },
   );
   if (accessError) return accessError;
 
@@ -60,6 +61,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const { error: accessError } = await authorizeAppointment(
     payload,
     appointmentId,
+    { clinical: true },
   );
   if (accessError) return accessError;
 

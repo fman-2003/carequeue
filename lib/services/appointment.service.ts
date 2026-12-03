@@ -1,652 +1,282 @@
-/* eslint-disable prefer-const */
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { connectDB } from "@/lib/db";
 import Appointment from "@/lib/models/Appointment";
 import User from "@/lib/models/User";
 import Clinic from "@/lib/models/Clinic";
-import Waitlist from "@/lib/models/Waitlist";
-import {
-  CreateAppointmentInput,
-  UpdateAppointmentInput,
-} from "@/lib/validations/appointment.schema";
-import { sendWhatsAppMessage } from "@/lib/notifications/whatsapp";
-import { notificationTemplates } from "@/lib/notifications/templates";
-import { triggerWaitlist } from "@/lib/services/waitlist.service";
-import { predictNoShow } from "@/lib/services/prediction.service";
+import VisitRecord from "@/lib/models/VisitRecord";
 import { AppError } from "@/lib/security/errors";
+import { predictNoShow } from "@/lib/services/prediction.service";
+import { afterBooking, afterStatusChange, type AppointmentLike } from "@/lib/services/appointment-events";
+import { runInBackground } from "@/lib/utils/background";
+import { isBookableSlot } from "@/lib/utils/generateSlots";
+import { visiblePatient } from "@/lib/auth/access";
+import { addDays, dateOnly, lagosToday, slotTimes, toYmd } from "@/lib/utils/time";
+import { ACTIVE_STATUSES, type AppointmentStatus } from "@/lib/constants";
+import type { CreateAppointmentInput, ListAppointmentsQuery } from "@/lib/validations/appointment.schema";
 
-export async function getAppointments(
-  clinicId: string,
-  userId: string,
-  userRole: string,
-) {
-  await connectDB();
+/** Who is asking. Built from the verified session, never from the body. */
+export type Viewer = { userId: string; role: string; clinicId?: string };
 
-  let filter: Record<string, any> = {};
+type Person = { _id: unknown; name: string; email?: string; phone?: string; clinicId?: unknown } | null;
+type AppointmentRow = Omit<AppointmentLike, "patientId" | "doctorId"> & {
+  patientId: Person | { _id: null; name: string; transferred: true };
+  doctorId: Person;
+  hasVisitRecord?: boolean;
+};
 
-  /**
-   * Every branch must constrain the query. An unrecognised role used to
-   * fall through with `filter = {}` and receive every appointment in the
-   * database, so the default is now to deny.
-   */
-  if (userRole === "doctor") {
-    filter.doctorId = userId;
-    filter.clinicId = clinicId;
-  } else if (userRole === "patient") {
-    filter.patientId = userId;
-    filter.clinicId = clinicId;
-  } else if (userRole === "admin" || userRole === "receptionist") {
-    filter.clinicId = clinicId;
-  } else {
-    return [];
-  }
+// ─── reading ─────────────────────────────────────────────────────────
 
-  try {
-    return await Appointment.find(filter)
-      .populate("patientId", "name email phone")
-      .populate("doctorId", "name email phone")
-      .populate("clinicId", "name")
-      .sort({ date: -1 })
-      .lean();
-  } catch (error) {
-    throw new Error(`Error fetching appointments: ${(error as Error).message}`);
-  }
+/**
+ * The rows a viewer may see. Every role is constrained; anything else
+ * gets nothing. Patients see their own bookings at every clinic, since
+ * their history follows them.
+ */
+function scopeFor(viewer: Viewer): Record<string, unknown> | null {
+  if (viewer.role === "doctor" && viewer.clinicId) return { doctorId: viewer.userId, clinicId: viewer.clinicId };
+  if (viewer.role === "admin" && viewer.clinicId) return { clinicId: viewer.clinicId };
+  if (viewer.role === "patient") return { patientId: viewer.userId };
+  return null;
 }
 
-export async function getAppointment(id: string) {
-  await connectDB();
-  try {
-    const appointment = await Appointment.findOne({ _id: id })
-      .populate("patientId", "name email phone")
-      .populate("doctorId", "name email phone")
-      .populate("clinicId", "name")
-      .lean();
-
-    if (!appointment) throw new Error("Appointment not found");
-    return appointment;
-  } catch (error) {
-    throw new Error(`Error fetching appointment: ${(error as Error).message}`);
-  }
+/** Makes user input match literally inside a RegExp (no injected patterns). */
+function escapeRegex(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export async function createAppointment(
-  data: CreateAppointmentInput,
-  session: { userId: string; role: string; clinicId?: string },
-) {
+const dayStart = (ymd: string) => slotTimes(ymd, "00:00 - 00:01").startsAt;
+
+function populateFor(viewer: Viewer) {
+  // Patients get the doctor's name only; staff also get contact details.
+  // The patient's clinicId is read to decide masking, then removed.
+  const doctorFields = viewer.role === "patient" ? "name" : "name email phone";
+  return [
+    { path: "patientId", select: "name email phone clinicId" },
+    { path: "doctorId", select: doctorFields },
+    { path: "clinicId", select: "name" },
+  ];
+}
+
+function present(row: AppointmentRow, viewer: Viewer): AppointmentRow {
+  return { ...row, patientId: visiblePatient(row.patientId as Person, viewer) };
+}
+
+/**
+ * One page of appointments. This is the fix for the old bug where every
+ * appointment was sent to the browser and paged there: the database now
+ * returns only `limit` rows, plus the total for the page buttons.
+ */
+export async function listAppointments(viewer: Viewer, query: ListAppointmentsQuery) {
   await connectDB();
 
-  const userRole = session.role;
+  const empty = { items: [], page: 1, limit: query.limit, total: 0, totalPages: 1 };
+  const scope = scopeFor(viewer);
+  if (!scope) return empty;
 
-  /**
-   * Booking authorization.
-   *
-   * patientId, doctorId, and clinicId all arrived from the request body
-   * and were used as-is, so any signed-in account could book an
-   * appointment for any other person, with any doctor, at any clinic on
-   * the platform — and each booking sends WhatsApp messages to the
-   * people named in it. The ids are now checked against the session
-   * before anything is written.
-   */
-  if (!session.clinicId || data.clinicId !== session.clinicId) {
+  const filter: Record<string, unknown> = { ...scope };
+
+  if (query.status === "active") filter.status = { $in: ACTIVE_STATUSES };
+  else if (query.status) filter.status = query.status;
+
+  if (query.doctorId && viewer.role === "admin") filter.doctorId = query.doctorId;
+
+  // Time window: scope and from/to are combined by taking the tighter edge.
+  const now = new Date();
+  const today = lagosToday();
+  const lower: Date[] = [];
+  const upper: Date[] = [];
+  if (query.scope === "today") {
+    lower.push(dayStart(today));
+    upper.push(dayStart(addDays(today, 1)));
+  }
+  if (query.scope === "upcoming") lower.push(now);
+  if (query.scope === "past") upper.push(now);
+  if (query.from) lower.push(dayStart(query.from));
+  if (query.to) upper.push(dayStart(addDays(query.to, 1)));
+  if (lower.length || upper.length) {
+    filter.startsAt = {
+      ...(lower.length && { $gte: new Date(Math.max(...lower.map(Number))) }),
+      ...(upper.length && { $lt: new Date(Math.min(...upper.map(Number))) }),
+    };
+  }
+
+  // Name search: find matching people first, then their appointments.
+  if (query.q) {
+    const name = new RegExp(escapeRegex(query.q), "i");
+    const peopleFilter =
+      viewer.role === "patient"
+        ? { role: "doctor", name }
+        : { clinicId: viewer.clinicId, role: { $in: ["patient", "doctor"] }, name };
+    const people = await User.find(peopleFilter).select("_id").limit(200).lean<{ _id: unknown }[]>();
+    const ids = people.map((p) => p._id);
+    filter.$or = [{ patientId: { $in: ids } }, { doctorId: { $in: ids } }];
+  }
+
+  // Upcoming lists read soonest first; everything else newest first.
+  const direction = (query.sort ?? (query.scope === "upcoming" ? "oldest" : "newest")) === "oldest" ? 1 : -1;
+  const sort = { startsAt: direction, _id: direction } as const;
+
+  const fetchPage = (page: number) =>
+    Appointment.find(filter)
+      .sort(sort)
+      .skip((page - 1) * query.limit)
+      .limit(query.limit)
+      .populate(populateFor(viewer))
+      .lean<AppointmentRow[]>();
+
+  // Count and first fetch run in parallel. A page past the end is pulled
+  // back to the last page (one extra query, only in that case).
+  const [total, firstTry] = await Promise.all([Appointment.countDocuments(filter), fetchPage(query.page)]);
+  const totalPages = Math.max(1, Math.ceil(total / query.limit));
+  const page = Math.min(query.page, totalPages);
+  let rows = page === query.page ? firstTry : await fetchPage(page);
+
+  // Doctors see "Add notes" or "View notes": look up just this page.
+  if (viewer.role === "doctor" && rows.length) {
+    const withRecords = await VisitRecord.find({ appointmentId: { $in: rows.map((r) => r._id) } })
+      .select("appointmentId")
+      .lean<{ appointmentId: unknown }[]>();
+    const recorded = new Set(withRecords.map((v) => String(v.appointmentId)));
+    rows = rows.map((r) => ({ ...r, hasVisitRecord: recorded.has(String(r._id)) }));
+  }
+
+  return { items: rows.map((r) => present(r, viewer)), page, limit: query.limit, total, totalPages };
+}
+
+/** One appointment, for a viewer already cleared by authorizeAppointment. */
+export async function getAppointmentForViewer(id: string, viewer: Viewer) {
+  await connectDB();
+  const row = await Appointment.findById(id).populate(populateFor(viewer)).lean<AppointmentRow>();
+  if (!row) throw new AppError("Appointment not found", 404);
+  return present(row, viewer);
+}
+
+// ─── booking ─────────────────────────────────────────────────────────
+
+/**
+ * Books an appointment. The session decides who may book for whom: a
+ * patient books for themselves; a doctor books in their own clinic. The
+ * slot must be a real, future, open slot. Double booking is stopped by
+ * the unique indexes on the collection, so two requests racing for one
+ * slot cannot both succeed.
+ */
+export async function createAppointment(data: CreateAppointmentInput, viewer: Viewer) {
+  await connectDB();
+
+  if (viewer.role !== "patient" && viewer.role !== "doctor") {
+    throw new AppError("Only patients and doctors can book appointments", 403);
+  }
+  if (!viewer.clinicId || data.clinicId !== viewer.clinicId) {
     throw new AppError("You can only book within your own clinic", 403);
   }
-
-  if (userRole === "patient" && data.patientId !== session.userId) {
+  if (viewer.role === "patient" && data.patientId !== viewer.userId) {
     throw new AppError("You can only book appointments for yourself", 403);
   }
 
-  const [patientInClinic, doctorInClinic] = await Promise.all([
-    User.exists({
-      _id: data.patientId,
-      role: "patient",
-      clinicId: session.clinicId,
-    }),
-    User.exists({
-      _id: data.doctorId,
-      role: "doctor",
-      clinicId: session.clinicId,
-    }),
+  const [patientHere, doctorHere, clinic] = await Promise.all([
+    User.exists({ _id: data.patientId, role: "patient", clinicId: viewer.clinicId }),
+    User.exists({ _id: data.doctorId, role: "doctor", clinicId: viewer.clinicId }),
+    Clinic.findOne({ _id: viewer.clinicId, isActive: true }).lean<{
+      openingTime: string;
+      closingTime: string;
+      slotDurationMinutes: number;
+      workingDays: number[];
+    }>(),
   ]);
+  if (!patientHere) throw new AppError("Patient not found at this clinic", 404);
+  if (!doctorHere) throw new AppError("Doctor not found at this clinic", 404);
+  if (!clinic) throw new AppError("Clinic not found", 404);
 
-  if (!patientInClinic) {
-    throw new AppError("Patient not found at this clinic", 404);
+  if (!isBookableSlot(clinic, data.date, data.timeSlot)) {
+    throw new AppError("That time is not open for booking. Please pick a free slot.", 422);
   }
 
-  // Also stops a booking being filed against a doctor id that is really
-  // an admin or another patient.
-  if (!doctorInClinic) {
-    throw new AppError("Doctor not found at this clinic", 404);
-  }
+  // Never blocks a booking: with no trained model, the risk stays empty.
+  const assessment = await predictNoShow(data.patientId, dateOnly(data.date), new Date(), data.timeSlot).catch((err) => {
+    console.error("[appointments] no-show prediction failed", err);
+    return null;
+  });
 
+  let appointment;
   try {
-    // This is a basic conflict check to prevent
-    // overlapping appointments for the same doctor.
-    const conflict = await Appointment.findOne({
-      doctorId: data.doctorId,
-      date: new Date(data.date),
-      timeSlot: data.timeSlot,
-      status: { $nin: ["cancelled"] }, // cancelled slots are free again
-    });
-
-    if (conflict) {
-      throw new Error(
-        "This time slot is already booked for the selected doctor",
-      );
-    }
-
-    // daily appointment limit per patient
-    const existingAppointment = await Appointment.findOne({
+    appointment = await Appointment.create({
       patientId: data.patientId,
-      date: new Date(data.date),
-      status: { $nin: ["cancelled"] },
+      clinicId: data.clinicId,
+      doctorId: data.doctorId,
+      date: dateOnly(data.date),
+      timeSlot: data.timeSlot,
+      reason: data.reason,
+      // A doctor booking is confirmed straight away; a patient's waits
+      // for the doctor.
+      status: viewer.role === "doctor" ? "confirmed" : "pending",
+      noShowRisk: assessment?.score,
     });
-    if (existingAppointment) {
-      throw new Error(
-        "Patients cannot book more than one appointment on a set day",
+  } catch (err) {
+    const dup = err as { code?: number; keyPattern?: Record<string, unknown> };
+    if (dup.code === 11000) {
+      throw new AppError(
+        dup.keyPattern?.doctorId
+          ? "That slot was just taken. Please pick another time."
+          : "This patient already has an appointment on that day.",
+        409,
       );
     }
-
-    /**
-     * Score the appointment before creating it, so the risk is stored on
-     * the document.
-     *
-     * The prediction is explicitly non-fatal. It runs third-party numeric
-     * code and reads a model out of the database; none of that should be
-     * able to stop a patient booking an appointment. A failure here means
-     * the appointment is saved without a risk score, and the dashboard
-     * shows "—" for it.
-     */
-    const assessment = await predictNoShow(
-      data.patientId,
-      new Date(data.date),
-      new Date(),
-      data.timeSlot,
-    ).catch((err) => {
-      console.error("[appointments] no-show prediction failed", err);
-      return null;
-    });
-
-    // Left undefined when no model is trained yet, rather than stored as
-    // a made-up 0.5 that the UI would render as a real "50% risk".
-    const noShowRisk = assessment?.score;
-
-    const [patient, doctor, clinic] = await Promise.all([
-      User.findById(data.patientId).lean(),
-      User.findById(data.doctorId).lean(),
-      Clinic.findById(data.clinicId).lean(),
-    ]);
-    const formattedDate = new Date(data.date).toDateString(); // e.g."Mon Jan 06 2025"
-    let appointmentStatus = "pending";
-    if (userRole === "doctor" || userRole === "receptionist") {
-      appointmentStatus = "confirmed";
-    }
-
-    const appointment = await Appointment.create({
-      ...data,
-      date: new Date(data.date),
-      status: appointmentStatus,
-      noShowRisk,
-    });
-
-    /**
-     * AUTO-JOIN WAITLIST
-     * Every new confirmed appointment automatically places the patient
-     * on the waitlist for their doctor — FIFO position.
-     * NOTE: This will only happen if doctor currently has more than zero confirmed appointments before new confirmed appointment was created
-     */
-
-    // const pastConfirmedAppointments = await Appointment.countDocuments({
-    //   doctorId: data.doctorId,
-    //   clinicId: data.clinicId,
-    //   date: { $lt: data.date },
-    //   status: { $in: ["confirmed"] },
-    // });
-
-    // const currentlyOnWaitlist = await Waitlist.findOne({
-    //   doctorId: data.doctorId,
-    //   patientId: data.patientId,
-    //   status: { $in: ["waiting", "notified"] },
-    // });
-
-    // if (
-    //   !!!currentlyOnWaitlist &&
-    //   pastConfirmedAppointments > 0 &&
-    //   appointmentStatus === "confirmed"
-    // ) {
-    //   const waitlistPosition =
-    //     (await Waitlist.countDocuments({
-    //       doctorId: data.doctorId,
-    //       status: { $in: ["waiting", "notified"] },
-    //     })) + 1;
-
-    //   await Waitlist.create({
-    //     patientId: data.patientId,
-    //     clinicId: data.clinicId,
-    //     doctorId: data.doctorId,
-    //     appointmentId: appointment._id,
-    //     date: new Date(data.date),
-    //     timeSlot: data.timeSlot,
-    //     position: waitlistPosition,
-    //     status: "waiting",
-    //   });
-    // }
-
-    // notify patient with appropriate message based on status
-    // CONFIRMED STATUS: doctor or receptionist created the appointment, patient will get confirmation
-    if (patient?.phone && clinic) {
-      if (appointmentStatus === "confirmed") {
-        const notification = notificationTemplates.appointmentConfirmedByDoctor(
-          patient.name,
-          formattedDate,
-          data.timeSlot,
-          clinic.name,
-          appointment._id.toString(),
-        );
-        await sendWhatsAppMessage({
-          to: patient.phone,
-          message: notification.message,
-          buttons: notification.buttons,
-        });
-      } else {
-        const notification = notificationTemplates.appointmentBookedForPatient(
-          patient.name,
-          formattedDate,
-          data.timeSlot,
-          clinic.name,
-          appointment._id.toString(),
-        );
-        await sendWhatsAppMessage({
-          to: patient.phone,
-          message: notification.message,
-          buttons: notification.buttons,
-        });
-      }
-    }
-
-    // notify doctor of new appointment
-    // only notify doctor when patient books — they need to confirm
-    // PENDING STATUS: patient created the appointment, doctor needs to confirm
-    if (doctor?.phone && clinic) {
-      if (appointmentStatus === "pending") {
-        const notification = notificationTemplates.appointmentBookedForDoctor(
-          doctor.name,
-          formattedDate,
-          data.timeSlot,
-          clinic.name,
-          appointment._id.toString(),
-        );
-        await sendWhatsAppMessage({
-          to: doctor.phone,
-          message: notification.message,
-          buttons: notification.buttons,
-        });
-      }
-    }
-
-    /**
-     * Extra nudge for high risk patients.
-     *
-     * The cut-off is the one chosen against held-out data during training
-     * and stored with the model, not a hardcoded 0.7. It also cannot fire
-     * when no model is trained — previously the untrained fallback score
-     * was a constant 0.5, so this branch was simply unreachable.
-     */
-    if (assessment?.highRisk && patient?.phone && clinic) {
-      const notification = notificationTemplates.highRiskReminder(
-        patient.name,
-        formattedDate,
-        data.timeSlot,
-        clinic.name,
-        appointment._id.toString(),
-      );
-      await sendWhatsAppMessage({
-        to: patient.phone,
-        message: notification.message,
-        buttons: notification.buttons,
-      });
-    }
-
-    return appointment;
-  } catch (error: any) {
-    throw new Error(error.message);
+    throw err;
   }
+
+  const saved = appointment.toObject() as AppointmentLike;
+  runInBackground("appointment-booked", () => afterBooking(saved, Boolean(assessment?.highRisk)));
+  return appointment;
 }
 
-export async function updateAppointment(
+// ─── status changes ──────────────────────────────────────────────────
+
+/** Which status can follow which. Closed appointments never change. */
+const NEXT_STATUS: Record<AppointmentStatus, AppointmentStatus[]> = {
+  pending: ["confirmed", "cancelled"],
+  confirmed: ["completed", "no-show", "cancelled"],
+  cancelled: [],
+  completed: [],
+  "no-show": [],
+};
+
+/**
+ * The one way an appointment's status changes: dashboard, WhatsApp
+ * buttons and clinic transfers all come through here. The caller has
+ * already checked that the actor may touch this appointment.
+ */
+export async function changeAppointmentStatus(
   id: string,
-  data: UpdateAppointmentInput,
+  next: AppointmentStatus,
+  actorRole: "patient" | "doctor" | "system",
 ) {
   await connectDB();
 
-  try {
-    // conflict check only when date or timeSlot is changing
-    if (data.date || data.timeSlot) {
-      const current = await Appointment.findOne({ _id: id });
-      if (!current) throw new Error("Appointment not found");
+  const current = await Appointment.findById(id).lean<AppointmentLike>();
+  if (!current) throw new AppError("Appointment not found", 404);
 
-      const checkDate = data.date ? new Date(data.date) : current.date;
-      const checkTimeSlot = data.timeSlot ? data.timeSlot : current.timeSlot;
-
-      const conflict = await Appointment.findOne({
-        _id: { $ne: id },
-        doctorId: current.doctorId,
-        date: checkDate,
-        timeSlot: checkTimeSlot,
-        status: { $nin: ["cancelled"] },
-      });
-      if (conflict) {
-        throw new Error(
-          "This time slot is already booked for the selected doctor",
-        );
-      }
-    }
-
-    const appointmentSnapshot = await Appointment.findById(id).lean();
-    if (!appointmentSnapshot) throw new Error("Appointment not found");
-
-    const appointment = await Appointment.findOneAndUpdate(
-      { _id: id },
-      { $set: data },
-      { new: true },
-    );
-    if (!appointment) throw new Error("Appointment not found");
-
-    // hanlde confirmation side effects
-    if (data.status === "confirmed") {
-      const [patient, doctor, clinic] = await Promise.all([
-        User.findById(appointment.patientId).lean(),
-        User.findById(appointment.doctorId).lean(),
-        Clinic.findById(appointment.clinicId).lean(),
-      ]);
-      const formattedDate = new Date(appointment.date).toDateString();
-
-      // const pastConfirmedAppointments = await Appointment.countDocuments({
-      //   doctorId: appointment.doctorId,
-      //   clinicId: appointment.clinicId,
-      //   date: {
-      //     $lt: appointment.date,
-      //     $gt: appointment.createdAt,
-      //   },
-      //   status: { $in: ["confirmed"] },
-      // });
-
-      // const currentlyOnWaitlist = await Waitlist.findOne({
-      //   doctorId: appointment.doctorId,
-      //   patientId: appointment.patientId,
-      //   status: { $in: ["waiting", "notified"] },
-      // });
-
-      // AUTO-JOIN WAITLIST
-      // updated status to confirmed should also trigger waitlist join
-      // as creation of appointment might not have triggered waitlist
-      // if patient was the one who created appointment
-      // if (!!!currentlyOnWaitlist && pastConfirmedAppointments > 0) {
-      //   const waitlistPosition =
-      //     (await Waitlist.countDocuments({
-      //       doctorId: appointment.doctorId,
-      //       status: { $in: ["waiting", "notified"] },
-      //     })) + 1;
-      // }
-
-      // notify patient
-      const notificationForAppointmentConfirmedByDoctorPatient =
-        notificationTemplates.appointmentConfirmedByDoctor(
-          patient.name,
-          formattedDate,
-          appointment.timeSlot,
-          clinic.name,
-          appointment._id.toString(),
-        );
-      await sendWhatsAppMessage({
-        to: patient.phone,
-        message: notificationForAppointmentConfirmedByDoctorPatient.message,
-        buttons: notificationForAppointmentConfirmedByDoctorPatient.buttons,
-      });
-
-      // notify doctor
-      const notificationForAppointmentConfirmedByDoctor =
-        notificationTemplates.appointmentConfirmedByDoctor(
-          doctor.name,
-          formattedDate,
-          appointment.timeSlot,
-          clinic.name,
-          appointment._id.toString(),
-        );
-      await sendWhatsAppMessage({
-        to: doctor.phone,
-        message: notificationForAppointmentConfirmedByDoctor.message,
-        buttons: notificationForAppointmentConfirmedByDoctor.buttons,
-      });
-    }
-
-    // handle no-show side effects
-    if (data.status === "no-show") {
-      const [patient, doctor, clinic] = await Promise.all([
-        User.findById(appointment.patientId).lean(),
-        User.findById(appointment.doctorId).lean(),
-        Clinic.findById(appointment.clinicId).lean(),
-      ]);
-      const formattedDate = new Date(appointment.date).toDateString();
-
-      // notify patient
-      const notificationForAppointmentNoShowForPatient =
-        notificationTemplates.appointmentNoShowForPatient(
-          patient.name,
-          formattedDate,
-          appointment.timeSlot,
-          clinic.name,
-        );
-      await sendWhatsAppMessage({
-        to: patient.phone,
-        message: notificationForAppointmentNoShowForPatient.message,
-        buttons: notificationForAppointmentNoShowForPatient.buttons,
-      });
-
-      // notify doctor
-      const notificationForAppointmentNoShowForDoctor =
-        notificationTemplates.appointmentNoShowForDoctor(
-          doctor.name,
-          patient.name,
-          formattedDate,
-          appointment.timeSlot,
-          clinic.name,
-        );
-      await sendWhatsAppMessage({
-        to: doctor.phone,
-        message: notificationForAppointmentNoShowForDoctor.message,
-        buttons: notificationForAppointmentNoShowForDoctor.buttons,
-      });
-
-      /**
-       * REMOVE PATIENT FROM WAITLIST (if they have one)
-       * When an appointment is no-show, remove the
-       * patient's waitlist entry linked to that appointment
-       */
-      const existingWaitlistEntry = await Waitlist.findOne({
-        appointmentId: appointment._id,
-        status: { $in: ["waiting", "notified"] },
-      });
-      if (existingWaitlistEntry) {
-        await Waitlist.findOneAndUpdate(
-          { _id: existingWaitlistEntry._id },
-          { status: "removed", position: null },
-        );
-
-        const waitlistEntriesAfterRemoved = await Waitlist.find({
-          doctorId: appointment.doctorId,
-          status: { $in: ["waiting"] },
-          position: { $gt: existingWaitlistEntry.position! },
-        }).sort({ position: 1 });
-
-        waitlistEntriesAfterRemoved.forEach(async (entry) => {
-          await Waitlist.findByIdAndUpdate(entry._id, {
-            $inc: { position: -1 },
-          });
-        });
-      }
-    }
-
-    // handle completion side effects
-    if (data.status === "completed") {
-      const [patient, doctor, clinic] = await Promise.all([
-        User.findById(appointment.patientId).lean(),
-        User.findById(appointment.doctorId).lean(),
-        Clinic.findById(appointment.clinicId).lean(),
-      ]);
-      const formattedDate = new Date(appointment.date).toDateString();
-
-      // notify patient
-      const notificationForAppointmentCompletedForPatient =
-        notificationTemplates.appointmentCompletedForPatient(
-          patient.name,
-          formattedDate,
-          appointment.timeSlot,
-          clinic.name,
-        );
-      await sendWhatsAppMessage({
-        to: patient.phone,
-        message: notificationForAppointmentCompletedForPatient.message,
-        buttons: notificationForAppointmentCompletedForPatient.buttons,
-      });
-
-      // notify doctor
-      const notificationForAppointmentCompletedForDoctor =
-        notificationTemplates.appointmentCompletedForDoctor(
-          doctor.name,
-          patient.name,
-          formattedDate,
-          appointment.timeSlot,
-          clinic.name,
-        );
-      await sendWhatsAppMessage({
-        to: doctor.phone,
-        message: notificationForAppointmentCompletedForDoctor.message,
-        buttons: notificationForAppointmentCompletedForDoctor.buttons,
-      });
-
-      // REMOVE PATIENT FROM WAITLIST (if user had one)
-      const existingWaitlistEntry = await Waitlist.findOne({
-        appointmentId: appointment._id,
-        status: { $in: ["waiting", "notified"] },
-      });
-      if (existingWaitlistEntry) {
-        await Waitlist.findOneAndUpdate(
-          { _id: existingWaitlistEntry._id },
-          { status: "removed", position: null },
-        );
-
-        const waitlistEntriesAfterRemoved = await Waitlist.find({
-          doctorId: appointment.doctorId,
-          status: { $in: ["waiting"] },
-          position: { $gt: existingWaitlistEntry.position! },
-        }).sort({ position: 1 });
-
-        waitlistEntriesAfterRemoved.forEach(async (entry) => {
-          await Waitlist.findByIdAndUpdate(entry._id, {
-            $inc: { position: -1 },
-          });
-        });
-      }
-    }
-
-    // handle cancellation side effects
-    if (data.status === "cancelled") {
-      const [patient, doctor, clinic] = await Promise.all([
-        User.findById(appointment.patientId).lean(),
-        User.findById(appointment.doctorId).lean(),
-        Clinic.findById(appointment.clinicId).lean(),
-      ]);
-
-      const formattedDate = new Date(appointment.date).toDateString();
-
-      // notify patient
-      if (patient?.phone && clinic) {
-        const notification =
-          notificationTemplates.appointmentCancelledForPatient(
-            patient.name,
-            formattedDate,
-            appointment.timeSlot,
-            clinic.name,
-          );
-        await sendWhatsAppMessage({
-          to: patient.phone,
-          message: notification.message,
-          buttons: notification.buttons,
-        });
-      }
-
-      // notify doctor
-      if (doctor?.phone && clinic) {
-        const notification =
-          notificationTemplates.appointmentCancelledForDoctor(
-            doctor.name,
-            formattedDate,
-            appointment.timeSlot,
-            clinic.name,
-          );
-        await sendWhatsAppMessage({
-          to: doctor.phone,
-          message: notification.message,
-          buttons: notification.buttons,
-        });
-      }
-
-      // remove patient's waitlist entry (if user had one) regardless of previous status
-      const existingWaitlistEntry = await Waitlist.findOne({
-        appointmentId: appointment._id,
-        status: { $in: ["waiting", "notified"] },
-      });
-      if (existingWaitlistEntry) {
-        await Waitlist.findOneAndUpdate(
-          { _id: existingWaitlistEntry._id },
-          { status: "removed", position: null },
-        );
-
-        const waitlistEntriesAfterRemoved = await Waitlist.find({
-          doctorId: appointment.doctorId,
-          status: { $in: ["waiting"] },
-          position: { $gt: existingWaitlistEntry.position! },
-        }).sort({ position: 1 });
-
-        waitlistEntriesAfterRemoved.forEach(async (entry) => {
-          await Waitlist.findByIdAndUpdate(entry._id, {
-            $inc: { position: -1 },
-          });
-        });
-      }
-      // trigger waitlist for next person
-
-      // only trigger waitlist if the appointment being cancelled was confirmed
-      if (
-        appointmentSnapshot.status === "confirmed" &&
-        patient._id !== appointment.patientId
-      ) {
-        // console.log("appointment state before update:", appointmentSnapshot);
-        await triggerWaitlist(
-          appointment.clinicId.toString(),
-          appointment.doctorId.toString(),
-          appointment.date,
-          appointment.timeSlot,
-        );
-      }
-    }
-
-    return appointment;
-  } catch (error: any) {
-    throw new Error(error.message);
+  if (!NEXT_STATUS[current.status].includes(next)) {
+    throw new AppError(`This appointment is ${current.status} and cannot be marked ${next}.`, 409);
   }
-}
 
-// export async function deleteAppointment(id: string, clinicId: string) {
-//   await connectDB();
-//   try {
-//     const appointment = await Appointment.findOneAndDelete({
-//       _id: id,
-//       clinicId,
-//     });
-//     if (!appointment) throw new Error("Appointment not found");
-//     return { message: "Appointment deleted successfully" };
-//   } catch (error) {
-//     throw new Error(`Error deleting appointment: ${(error as Error).message}`);
-//   }
-// }
+  const now = Date.now();
+  if ((next === "completed" || next === "no-show") && toYmd(current.date) > lagosToday()) {
+    throw new AppError("You can only close an appointment on or after its day.", 409);
+  }
+  if (next === "confirmed" && current.startsAt.getTime() < now) {
+    throw new AppError("This appointment time has already passed.", 409);
+  }
+  if (actorRole === "patient" && current.startsAt.getTime() <= now) {
+    throw new AppError("This appointment has already started.", 409);
+  }
+
+  // Conditional on the status we just read: if someone else changed it
+  // in between, this matches nothing instead of overwriting their change.
+  const updated = await Appointment.findOneAndUpdate(
+    { _id: id, status: current.status },
+    { $set: { status: next } },
+    { returnDocument: "after" },
+  ).lean<AppointmentLike>();
+  if (!updated) throw new AppError("This appointment was just changed. Refresh and try again.", 409);
+
+  runInBackground("appointment-status", () => afterStatusChange(updated, current.status));
+  return updated;
+}

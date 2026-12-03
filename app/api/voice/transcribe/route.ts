@@ -10,6 +10,7 @@ import {
   VOICE_MAX_BYTES,
 } from "@/lib/security/fileValidation";
 import { transcribeAudio } from "@/lib/services/transcription.service";
+import { transcribeYoruba } from "@/lib/services/spitch.service";
 import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { handleServiceError } from "@/lib/security/errors";
 
@@ -18,7 +19,7 @@ const MAX_REQUEST_BYTES = VOICE_MAX_BYTES + 64 * 1024;
 
 /**
  * Turns one voice clip into text. It returns { text } and nothing else.
- * The patient checks the text and sends it to /api/scheduling themselves,
+ * The patient checks the text and sends it to /api/chat themselves,
  * so this route never books or reads anything.
  */
 export async function POST(req: NextRequest) {
@@ -57,7 +58,11 @@ export async function POST(req: NextRequest) {
     }
 
     const clip = await validateVoiceClip(formData.get("audio"));
-    const text = await transcribeAudio(clip.buffer, clip.kind);
+    // Yoruba goes to Spitch; anything else (English) to Groq Whisper.
+    const text =
+      formData.get("language") === "yo"
+        ? await transcribeYoruba(clip.buffer, clip.kind)
+        : await transcribeAudio(clip.buffer, clip.kind);
 
     return NextResponse.json({ text });
   } catch (err) {

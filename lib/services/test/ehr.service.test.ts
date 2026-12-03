@@ -44,13 +44,13 @@ describe("EHR service", () => {
       expect(mocks.profile.findOne).toHaveBeenCalledWith({ patientId: "patient-1" });
     });
 
-    it("upserts a profile scoped to the supplied patient and clinic", async () => {
+    it("upserts a profile that belongs to the patient, not a clinic", async () => {
       mocks.profile.findOneAndUpdate.mockResolvedValue({ patientId: "patient-1" });
-      await expect(upsertMedicalProfile("patient-1", "clinic-1", { bloodGroup: "O+" })).resolves.toEqual({ patientId: "patient-1" });
+      await expect(upsertMedicalProfile("patient-1", { bloodGroup: "O+" })).resolves.toEqual({ patientId: "patient-1" });
       expect(mocks.profile.findOneAndUpdate).toHaveBeenCalledWith(
         { patientId: "patient-1" },
-        { $set: { bloodGroup: "O+", clinicId: "clinic-1" }, $setOnInsert: { patientId: "patient-1" } },
-        { new: true, upsert: true, setDefaultsOnInsert: true },
+        { $set: { bloodGroup: "O+" }, $setOnInsert: { patientId: "patient-1" } },
+        { returnDocument: "after", upsert: true, setDefaultsOnInsert: true },
       );
     });
   });
@@ -104,7 +104,7 @@ describe("EHR service", () => {
       expect(mocks.visit.findOneAndUpdate).toHaveBeenCalledWith(
         { appointmentId: "appointment-1", doctorId: "doctor-1" },
         { $set: { diagnosis: "Updated" } },
-        { new: true, runValidators: true },
+        { returnDocument: "after", runValidators: true },
       );
     });
   });

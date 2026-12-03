@@ -16,7 +16,7 @@ export async function GET(req: NextRequest, { params }: Params) {
 
   // Validates the id and proves the patient belongs to this clinician's
   // clinic before any record is read.
-  const access = await resolvePatientAccess(payload, patientId);
+  const access = await resolvePatientAccess(payload, patientId, "profile");
   if (access.error) return access.error;
 
   try {

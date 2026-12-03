@@ -1,17 +1,29 @@
 "use client";
 
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
+
 interface Props {
   currentPage: number;
   totalPages: number;
   onPageChange: (page: number) => void;
+  /** Shown before "Page x of y", e.g. "801 appointments". Stays when there is only one page. */
+  summary?: React.ReactNode;
 }
 
 export default function Pagination({
   currentPage,
   totalPages,
   onPageChange,
+  summary,
 }: Props) {
-  if (totalPages <= 1) return null;
+  if (totalPages <= 1) {
+    return summary ? (
+      <p className="mt-4 text-[13px] text-muted-foreground" aria-live="polite">
+        {summary}
+      </p>
+    ) : null;
+  }
 
   /**
    * Generate page numbers to show.
@@ -43,51 +55,37 @@ export default function Pagination({
   }
 
   return (
-    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mt-4">
-      <p className="text-xs text-gray-500">
-        Page {currentPage} of {totalPages}
+    <nav aria-label="Pages" className="mt-4 flex flex-col items-center justify-between gap-3 sm:flex-row">
+      <p className="text-[13px] text-muted-foreground" aria-live="polite">
+        {summary && <>{summary} · </>}Page {currentPage} of {totalPages}
       </p>
-
       <div className="flex items-center gap-1">
-        {/* Previous */}
-        <button
-          onClick={() => onPageChange(currentPage - 1)}
-          disabled={currentPage === 1}
-          className="px-2.5 sm:px-3 py-1.5 text-xs border border-gray-300 rounded text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-        >
-          ← Prev
-        </button>
-
-        {/* Page numbers */}
+        <Button variant="outline" size="sm" onClick={() => onPageChange(currentPage - 1)} disabled={currentPage === 1} aria-label="Previous page">
+          <ChevronLeft /> <span className="hidden sm:inline">Previous</span>
+        </Button>
         {getPageNumbers().map((page, i) =>
           page === "ellipsis" ? (
-            <span key={`ellipsis-${i}`} className="px-2 text-gray-400 text-xs">
-              ...
+            <span key={`ellipsis-${i}`} className="px-1.5 text-muted-foreground" aria-hidden="true">
+              …
             </span>
           ) : (
-            <button
+            <Button
               key={page}
+              variant={currentPage === page ? "default" : "ghost"}
+              size="icon-sm"
               onClick={() => onPageChange(page)}
-              className={`px-2.5 sm:px-3 py-1.5 text-xs border rounded transition ${
-                currentPage === page
-                  ? "bg-blue-600 text-white border-blue-600"
-                  : "border-gray-300 text-gray-600 hover:bg-gray-50"
-              }`}
+              aria-label={`Page ${page}`}
+              aria-current={currentPage === page ? "page" : undefined}
+              className="font-mono tabular-nums"
             >
               {page}
-            </button>
+            </Button>
           ),
         )}
-
-        {/* Next */}
-        <button
-          onClick={() => onPageChange(currentPage + 1)}
-          disabled={currentPage === totalPages}
-          className="px-2.5 sm:px-3 py-1.5 text-xs border border-gray-300 rounded text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-        >
-          Next →
-        </button>
+        <Button variant="outline" size="sm" onClick={() => onPageChange(currentPage + 1)} disabled={currentPage === totalPages} aria-label="Next page">
+          <span className="hidden sm:inline">Next</span> <ChevronRight />
+        </Button>
       </div>
-    </div>
+    </nav>
   );
 }

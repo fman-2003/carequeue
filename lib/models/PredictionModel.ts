@@ -45,6 +45,9 @@ export interface IPredictionModel extends Document {
   threshold: number;
 }
 
+/** There is one no-show model for the whole platform. */
+export const NO_SHOW_MODEL = "no-show";
+
 const PredictionModelSchema = new Schema<IPredictionModel>(
   {
     name: { type: String, required: true, unique: true },

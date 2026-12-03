@@ -1,78 +1,115 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { getClinicId, getUserId } from "@/lib/auth/getSession";
-import { motion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
+import useSWR, { useSWRConfig } from "swr";
+import { MessageCircle, RotateCcw, SendHorizontal, Square, Volume2, X } from "lucide-react";
+import { useSession } from "@/components/layout/SessionProvider";
 import VoiceControls from "@/components/voice/VoiceControls";
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { Textarea } from "@/components/ui/textarea";
 import { useTextToSpeech } from "@/lib/hooks/useTextToSpeech";
 import { logVoiceTiming } from "@/lib/utils/voiceMetrics";
+import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
+import { streamChat } from "@/lib/hooks/chatStream";
+import { CHAT_TEXT } from "@/lib/i18n/chat";
+import { cn } from "@/lib/utils";
+import type { Language } from "@/lib/constants";
+import type { ChatSuggestion } from "@/lib/services/chat.service";
 
-interface Message {
+type Message = {
+  id: number;
   role: "user" | "assistant";
   content: string;
-}
+  lang: Language;
+  /** A reply from the model (kept in the server history), not a local notice. */
+  fromServer?: boolean;
+  /** Its Yoruba audio is cached, so a replay is free. */
+  hasAudio?: boolean;
+};
 
-interface Suggestion {
-  doctorId: string;
-  doctorName: string;
-  date: string;
-  timeSlot: string;
-}
-
-// Fixed into the build. The voice button is hidden unless this is "true".
+// Fixed into the build. Voice is hidden unless this is "true".
 const VOICE_ENABLED = process.env.NEXT_PUBLIC_VOICE_ENABLED === "true";
+const GREETING_ID = 0;
+const DRAFT_ID = -1;
 
+/**
+ * The patient's booking assistant, in a side sheet opened from the top bar.
+ * Replies stream in from /api/chat; the conversation is kept on the server,
+ * so this only holds what is on screen. Suggested slots book in one tap.
+ * Voice: the mic types what you say; replies can be read aloud, and each
+ * Yoruba reply's audio is kept so a replay does not pay for it again.
+ */
 export default function AISchedulingPanel() {
+  const { id: userId, clinicId } = useSession();
+  const { mutate: refresh } = useSWRConfig();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [draft, setDraft] = useState<string | null>(null); // the reply as it streams in
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
-  const [clinicId, setClinicId] = useState<string>("");
+  const [suggestions, setSuggestions] = useState<ChatSuggestion[]>([]);
   const [booking, setBooking] = useState<string | null>(null);
+  const [chosenLanguage, setChosenLanguage] = useState<Language | null>(null);
+  const [playingId, setPlayingId] = useState<number | null>(null);
 
+  const nextId = useRef(GREETING_ID + 1);
   const bottomRef = useRef<HTMLDivElement>(null);
-  // The text voice put in the box, so we can tell if the tester changed it.
+  const abortRef = useRef<AbortController | null>(null);
+  /** Yoruba reply audio by message id (object URLs). */
+  const audioCache = useRef(new Map<number, string>());
+  // The text voice put in the box, so we can tell if the patient changed it.
   const expectedTranscriptRef = useRef<string | null>(null);
 
-  const {
-    supported: speakerSupported,
-    enabled: speakerOn,
-    speaking,
-    toggle: toggleSpeaker,
-    speak,
-    cancel: stopSpeaking,
-    unlock: unlockSpeech,
-  } = useTextToSpeech();
+  // Same key as other pages, so SWR shares one request.
+  const { data: me } = useSWR<{ user?: { preferredLanguage?: Language } }>("/api/users/me", fetcher);
+  const language: Language = chosenLanguage ?? me?.user?.preferredLanguage ?? "en";
+  const t = CHAT_TEXT[language];
+  const tts = useTextToSpeech();
+  const { cancel: stopSpeaking } = tts;
+  const playing = tts.speaking ? playingId : null;
 
-  // The assistant must go quiet when the panel is closed.
+  // The assistant goes quiet when the sheet closes.
   useEffect(() => {
     if (!open) stopSpeaking();
   }, [open, stopSpeaking]);
 
+  // Leaving the dashboard stops a reply that is still streaming and frees the audio.
   useEffect(() => {
-    // From the cached session hint. The scheduling API checks this
-    // against the caller’s own clinic and rejects a mismatch.
-    setClinicId(getClinicId() || "");
+    const cache = audioCache.current;
+    return () => {
+      abortRef.current?.abort();
+      cache.forEach((url) => URL.revokeObjectURL(url));
+    };
   }, []);
 
-  // scroll to bottom when messages update
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [messages, draft, loading, suggestions, open]);
 
-  // greet user when panel opens for first time
-  useEffect(() => {
-    if (open && messages.length === 0) {
-      setMessages([
-        {
-          role: "assistant",
-          content:
-            'Hi! I can help you find the best appointment slot. Just describe what you need — for example: "I need a morning appointment next week" or "Any slot with Dr. Adekunle Olatunji this Friday".',
-        },
-      ]);
-    }
-  }, [open, messages.length]);
+  const add = (m: Omit<Message, "id">) => {
+    const id = nextId.current++;
+    setMessages((prev) => [...prev, { ...m, id }]);
+  };
+  const say = (content: string) => add({ role: "assistant", content, lang: language });
+
+  function chooseLanguage(next: Language) {
+    setChosenLanguage(next);
+    // Saved as the patient's preference; the chat works even if this fails.
+    api("/api/users/profile", { method: "PATCH", body: JSON.stringify({ preferredLanguage: next }) }).catch(() => {});
+  }
+
+  /** Reads a message aloud. English: the browser. Yoruba: cached audio, else the server (latest reply only). */
+  async function playMessage(m: Message, force: boolean) {
+    setPlayingId(m.id);
+    if (m.lang === "en") return tts.speak(m.content, force);
+    const cached = audioCache.current.get(m.id);
+    if (cached) return tts.playAudio(cached);
+    const url = await tts.speakLastReply(force);
+    if (!url) return;
+    audioCache.current.set(m.id, url);
+    setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, hasAudio: true } : x)));
+  }
 
   async function sendMessage(text: string) {
     const userMessage = text.trim();
@@ -80,326 +117,236 @@ export default function AISchedulingPanel() {
 
     if (VOICE_ENABLED) {
       stopSpeaking(); // a new question silences the old answer
-      unlockSpeech(); // lets later replies speak on iPhone/Safari
+      tts.unlock(); // lets later replies speak on iPhone/Safari
     }
 
-    // Was this text spoken? If so, did the tester change it before sending?
+    // Was this text spoken? If so, did the patient change it before sending?
     const transcript = expectedTranscriptRef.current;
     expectedTranscriptRef.current = null;
     const fromVoice = transcript !== null;
-    if (fromVoice) {
-      logVoiceTiming("transcript-check", null, {
-        edited: userMessage !== transcript,
-      });
-    }
+    if (fromVoice) logVoiceTiming("transcript-check", null, { edited: userMessage !== transcript });
     const startedAt = performance.now();
 
     setSuggestions([]);
+    add({ role: "user", content: userMessage, lang: language });
 
-    setMessages((prev) => [...prev, { role: "user", content: userMessage }]);
+    // A UI hint only: the server checks the clinic itself.
+    if (!clinicId) return say(t.noClinic);
+
     setLoading(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let reply = "";
+    let problem: string | null = null;
 
     try {
-      if (!clinicId) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "assistant",
-            content:
-              "You need to set a clinic in your settings before I can find available slots for you.",
-          },
-        ]);
-        return;
-      }
-
-      const res = await fetch("/api/scheduling", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
+      await streamChat(
+        { message: userMessage, language },
+        (event) => {
+          if (event.type === "text") {
+            reply += event.text;
+            setDraft(reply);
+          } else if (event.type === "done") {
+            setSuggestions(event.suggestions);
+          } else {
+            problem = event.message;
+          }
         },
-        body: JSON.stringify({
-          clinicId,
-          message: userMessage,
-        }),
-      });
-
-      if (VOICE_ENABLED) {
-        logVoiceTiming("chat", performance.now() - startedAt, {
-          ok: res.ok,
-          status: res.status,
-          fromVoice,
-        });
-      }
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "assistant",
-            content: data.error || "Something went wrong. Please try again.",
-          },
-        ]);
-        return;
-      }
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: data.reply,
-        },
-      ]);
-      if (VOICE_ENABLED) speak(data.reply);
-
-      if (data.suggestions?.length > 0) {
-        setSuggestions(data.suggestions);
-      }
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: "I ran into an issue. Please try again in a moment.",
-        },
-      ]);
+        controller.signal,
+      );
+      if (VOICE_ENABLED) logVoiceTiming("chat", performance.now() - startedAt, { ok: !problem, fromVoice });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      problem = err instanceof ApiError ? err.message : t.failed;
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setDraft(null);
       setLoading(false);
     }
+
+    const finished = reply.trim();
+    const answer: Message | null = finished ? { id: nextId.current++, role: "assistant", content: finished, lang: language, fromServer: true } : null;
+    const notice: Message | null = problem ? { id: nextId.current++, role: "assistant", content: problem, lang: language } : null;
+    setMessages((prev) => [...prev, ...(answer ? [answer] : []), ...(notice ? [notice] : [])]);
+    // Spoken only when the speaker is on (the hook checks). On a failed
+    // turn the server's "last reply" is an older one, so stay quiet.
+    if (VOICE_ENABLED && answer && !problem) void playMessage(answer, false);
   }
 
-  // Used by the Send button and the Enter key. Voice can call sendMessage directly later.
   function handleSend() {
     const text = input.trim();
     if (!text || loading) return;
-
     setInput("");
     void sendMessage(text);
   }
 
-  async function handleBookSuggestion(suggestion: Suggestion) {
+  async function book(s: ChatSuggestion) {
     if (VOICE_ENABLED) stopSpeaking();
-    setBooking(suggestion.timeSlot);
+    setBooking(`${s.doctorId}|${s.date}|${s.timeSlot}`);
     setSuggestions([]);
-
     try {
-      const patientId = getUserId();
-      if (!patientId) return;
-
-      const res = await fetch("/api/appointments", {
+      await api("/api/appointments", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          patientId,
-          doctorId: suggestion.doctorId,
-          clinicId,
-          date: new Date(suggestion.date).toISOString(),
-          timeSlot: suggestion.timeSlot,
-        }),
+        body: JSON.stringify({ patientId: userId, doctorId: s.doctorId, clinicId, date: s.date, timeSlot: s.timeSlot }),
       });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            role: "assistant",
-            content: `Sorry, I couldn't book that slot: ${data.error || "Please try again."}`,
-          },
-        ]);
-        return;
-      }
-
-      const confirmation = `✅ Done! Your appointment with ${suggestion.doctorName} on ${new Date(suggestion.date).toDateString()} at ${suggestion.timeSlot} has been booked. You'll receive a WhatsApp confirmation shortly.`;
-
-      setMessages((prev) => [
-        ...prev,
-        { role: "assistant", content: confirmation },
-      ]);
-      if (VOICE_ENABLED) speak(confirmation);
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content:
-            "Booking failed. Please try again or use the Book Slot page.",
-        },
-      ]);
+      say(t.booked(s.doctorName, s.date, s.timeSlot.slice(0, 5)));
+      // Lists and the overview on screen pick up the new booking.
+      void refresh((key) => typeof key === "string" && (key.startsWith("/api/appointments") || key.startsWith("/api/analytics")));
+    } catch (err) {
+      say(t.bookFailed(err instanceof ApiError ? err.message : t.failed));
     } finally {
       setBooking(null);
     }
   }
 
-  function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  }
-
   function clearChat() {
+    abortRef.current?.abort();
     stopSpeaking();
+    audioCache.current.forEach((url) => URL.revokeObjectURL(url));
+    audioCache.current.clear();
     setMessages([]);
+    setDraft(null);
     setSuggestions([]);
     setInput("");
+    api("/api/chat", { method: "DELETE" }).catch(() => {});
   }
 
+  const lastServerReply = [...messages].reverse().find((m) => m.fromServer)?.id;
+  const canReplay = (m: Message) =>
+    VOICE_ENABLED &&
+    m.role === "assistant" &&
+    m.id !== DRAFT_ID &&
+    (m.lang === "en" ? tts.supported : m.hasAudio || m.id === lastServerReply);
+
+  const shown: Message[] = [{ id: GREETING_ID, role: "assistant", content: t.greeting, lang: language }, ...messages];
+  if (draft) shown.push({ id: DRAFT_ID, role: "assistant", content: draft, lang: language });
+
   return (
-    <>
-      {/* TOGGLE BUTTON */}
-      <button
-        onClick={() => setOpen((prev) => !prev)}
-        className={`fixed right-0 top-1/2 -translate-y-1/2 z-40 flex items-center gap-2 px-2 sm:px-3 py-3 sm:py-4 rounded-l-lg shadow-lg transition-all ${
-          open
-            ? "bg-gray-700 text-white"
-            : "bg-blue-600 text-white hover:bg-blue-700"
-        }`}
-        title="CareQueue's AI Scheduling Assistant"
-      >
-        <span
-          className="text-xs font-semibold tracking-wide"
-          style={{ writingMode: "vertical-rl", textOrientation: "mixed" }}
-        >
-          {open ? "Close AI" : "AI Scheduler"}
-        </span>
-      </button>
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <Button variant="outline" size="sm" className="gap-1.5" aria-label={t.title}>
+          <MessageCircle />
+          <span className="hidden sm:inline">{t.tab}</span>
+        </Button>
+      </SheetTrigger>
 
-      {/* SLIDING PANEL */}
-      <div
-        className={`fixed top-0 right-0 h-full w-full sm:w-95 bg-white shadow-2xl z-1000 flex flex-col transition-transform duration-300 ${
-          open ? "translate-x-0" : "translate-x-full"
-        }`}
-      >
-        <div className="flex items-center justify-between px-4 py-4 border-b border-gray-200 bg-blue-600 text-white">
-          <div>
-            <h2 className="font-bold text-sm">
-              CareQueue&apos;s AI Scheduling Assistant
-            </h2>
-            <p className="text-xs text-blue-100 mt-0.5">Powered by Claude</p>
+      <SheetContent showCloseButton={false} className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+        <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
+          <div className="min-w-0">
+            <SheetTitle className="text-lg">{t.title}</SheetTitle>
+            <SheetDescription className="text-xs">{t.subtitle}</SheetDescription>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={clearChat}
-              className="text-xs text-blue-100 hover:text-white transition"
-              title="Clear conversation"
-            >
-              Clear
-            </button>
-            <button
-              onClick={() => setOpen(false)}
-              className="text-blue-100 hover:text-white text-lg leading-none"
-            >
-              ✕
-            </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <div className="flex rounded-md bg-muted p-0.5 text-xs" role="group" aria-label={t.language}>
+              {(["en", "yo"] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => chooseLanguage(code)}
+                  aria-pressed={language === code}
+                  disabled={loading}
+                  className={cn(
+                    "rounded px-2 py-1 font-medium transition-colors disabled:opacity-50",
+                    language === code ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {code === "en" ? "EN" : "Yorùbá"}
+                </button>
+              ))}
+            </div>
+            <Button variant="ghost" size="icon-sm" onClick={clearChat} aria-label={t.newChat} title={t.newChat}>
+              <RotateCcw />
+            </Button>
+            <SheetClose asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={t.close}>
+                <X />
+              </Button>
+            </SheetClose>
           </div>
-        </div>
+        </header>
 
-        <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-3">
-          {messages.map((msg, i) => (
-            <div
-              key={i}
-              className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-            >
+        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
+          {shown.map((m) => (
+            <div key={m.id} className={cn("flex items-end gap-1.5", m.role === "user" ? "justify-end" : "justify-start")}>
               <div
-                className={`max-w-[85%] rounded-lg px-3 py-2 text-sm leading-relaxed ${
-                  msg.role === "user"
-                    ? "bg-blue-600 text-white rounded-br-none"
-                    : "bg-gray-100 text-gray-800 rounded-bl-none"
-                }`}
+                lang={m.lang}
+                className={cn(
+                  "max-w-[85%] whitespace-pre-line rounded-2xl px-3.5 py-2 text-sm leading-relaxed",
+                  m.role === "user" ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md bg-muted text-foreground",
+                )}
               >
-                {msg.content}
+                {m.content}
               </div>
+              {canReplay(m) && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="shrink-0 text-muted-foreground"
+                  aria-label={playing === m.id ? "Stop reading" : "Read aloud"}
+                  onClick={() => (playing === m.id ? stopSpeaking() : void playMessage(m, true))}
+                >
+                  {playing === m.id ? <Square /> : <Volume2 />}
+                </Button>
+              )}
             </div>
           ))}
 
-          {/* Typing indicator */}
-          {loading && (
-            <div className="flex justify-start">
-              <div className="bg-gray-100 rounded-lg rounded-bl-none px-3 py-2">
-                <div className="flex gap-1 items-center h-4">
-                  <span
-                    className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce"
-                    style={{ animationDelay: "0ms" }}
-                  />
-                  <span
-                    className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce"
-                    style={{ animationDelay: "150ms" }}
-                  />
-                  <span
-                    className="w-1.5 h-1.5 bg-gray-400 rounded-full animate-bounce"
-                    style={{ animationDelay: "300ms" }}
-                  />
-                </div>
-              </div>
+          {/* Typing dots, until the first words arrive */}
+          {loading && !draft && (
+            <div className="flex w-fit gap-1 rounded-2xl rounded-bl-md bg-muted px-3.5 py-3" aria-label="Writing a reply">
+              {[0, 150, 300].map((delay) => (
+                <span key={delay} className="size-1.5 animate-bounce rounded-full bg-muted-foreground/60" style={{ animationDelay: `${delay}ms` }} />
+              ))}
             </div>
           )}
 
-          {/**
-           * SUGGESTION CARDS
-           * Rendered below messages when Claude
-           * returns slot suggestions.
-           * Each card is a one-click booking action.
-           */}
+          {/* One card per slot the assistant suggested; each books in one tap. */}
           {suggestions.length > 0 && (
-            <div className="flex flex-col gap-2 mt-1">
-              <p className="text-xs text-gray-400 font-medium uppercase tracking-wide">
-                Available Slots
-              </p>
-              {suggestions.map((s, i) => (
-                <div
-                  key={i}
-                  className="border border-blue-200 rounded-lg p-3 bg-blue-50"
-                >
-                  <p className="text-sm font-semibold text-gray-800">
-                    {s.doctorName}
-                  </p>
-                  <p className="text-xs text-gray-600 mt-0.5">
-                    {new Date(s.date).toDateString()} · {s.timeSlot}
-                  </p>
-                  <button
-                    onClick={() => handleBookSuggestion(s)}
-                    disabled={!!booking}
-                    className="mt-2 w-full text-xs bg-blue-600 text-white py-1.5 rounded hover:bg-blue-700 disabled:opacity-50 transition"
-                  >
-                    {booking === s.timeSlot ? "Booking..." : "Book This Slot"}
-                  </button>
-                </div>
-              ))}
-            </div>
+            <section className="space-y-2 pt-1" aria-label={t.slots}>
+              <h3 className="font-sans text-xs font-medium uppercase tracking-wide text-muted-foreground">{t.slots}</h3>
+              {suggestions.map((s) => {
+                const key = `${s.doctorId}|${s.date}|${s.timeSlot}`;
+                return (
+                  <div key={key} className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{s.doctorName}</p>
+                      <p className="text-[13px] text-muted-foreground tabular-nums">
+                        {t.day(s.date)} · {s.timeSlot.slice(0, 5)}
+                      </p>
+                    </div>
+                    <Button size="sm" onClick={() => book(s)} disabled={!!booking}>
+                      {booking === key ? t.booking : t.book}
+                    </Button>
+                  </div>
+                );
+              })}
+            </section>
           )}
 
           <div ref={bottomRef} />
         </div>
 
-        <div className="px-4 py-4 border-t border-gray-200 bg-white">
-          <div className="flex gap-2">
-            <textarea
+        <div className="border-t border-border px-4 py-3">
+          <div className="flex items-end gap-2">
+            <Textarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Describe what you need..."
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSend();
+                }
+              }}
+              placeholder={t.placeholder}
+              aria-label={t.placeholder}
               rows={2}
-              className="flex-1 border border-gray-300 rounded px-3 py-2 text-sm text-black resize-none focus:outline-none focus:ring-2 focus:ring-blue-500"
+              maxLength={600}
+              lang={language}
+              className="min-h-0 resize-none"
             />
-            <button
-              onClick={handleSend}
-              disabled={loading || !input.trim()}
-              className="px-3 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:opacity-50 transition self-end"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                className="h-4 w-4"
-                viewBox="0 0 20 20"
-                fill="currentColor"
-              >
-                <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z" />
-              </svg>
-            </button>
+            <Button size="icon" onClick={handleSend} disabled={loading || !input.trim()} aria-label={t.send}>
+              <SendHorizontal />
+            </Button>
           </div>
           {VOICE_ENABLED && (
             <VoiceControls
@@ -411,36 +358,16 @@ export default function AISchedulingPanel() {
                 setInput(next);
               }}
               onBeforeRecord={stopSpeaking}
-              speakerSupported={speakerSupported}
-              speakerOn={speakerOn}
-              speaking={speaking}
-              onToggleSpeaker={toggleSpeaker}
+              speakerSupported={tts.supported}
+              language={language}
+              speakerOn={tts.enabled}
+              speaking={tts.speaking}
+              onToggleSpeaker={tts.toggle}
             />
           )}
-          <p className="text-xs text-gray-400 mt-2">
-            Press Enter to send · Shift+Enter for new line
-          </p>
+          <p className="mt-2 hidden text-xs text-muted-foreground sm:block">{t.hint}</p>
         </div>
-      </div>
-
-      {/**
-       * OVERLAY
-       * Dimmed background when panel is open.
-       * Clicking it closes the panel.
-       */}
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-20"
-          style={{
-            backgroundColor: "rgba(15, 23, 42, 0.25)",
-            backdropFilter: "blur(2px)",
-          }}
-          onClick={() => setOpen(false)}
-        />
-      )}
-    </>
+      </SheetContent>
+    </Sheet>
   );
 }

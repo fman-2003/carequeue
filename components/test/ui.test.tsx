@@ -18,6 +18,12 @@ describe("shared UI components", () => {
     expect(container.childElementCount).toBe(0);
   });
 
+  it("keeps the summary when there is only one page", () => {
+    render(<Pagination currentPage={1} totalPages={1} onPageChange={() => undefined} summary="3 visits" />);
+    expect(screen.getByText("3 visits")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("renders a bounded pagination window with navigation controls", () => {
     const onPageChange = vi.fn();
     render(
@@ -28,8 +34,9 @@ describe("shared UI components", () => {
       />,
     );
     expect(screen.getByText("Page 10 of 20")).toBeTruthy();
-    expect(screen.getAllByText("...")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    expect(screen.getAllByText("…")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Page 10" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(onPageChange).toHaveBeenCalledWith(11);
   });
 
@@ -59,7 +66,7 @@ describe("shared UI components", () => {
       </ClinicGuard>,
     );
     expect(
-      screen.getByRole("link", { name: /create clinic/i }).getAttribute("href"),
+      screen.getByRole("link", { name: /create your clinic/i }).getAttribute("href"),
     ).toBe("/dashboard/clinic");
   });
 });

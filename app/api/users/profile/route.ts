@@ -9,6 +9,7 @@ import { validateAvatar } from "@/lib/security/fileValidation";
 import { uploadAvatar } from "@/lib/services/storage.service";
 import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { handleServiceError, readJson } from "@/lib/security/errors";
+import { LANGUAGES } from "@/lib/constants";
 
 const updateProfileSchema = z
   .object({
@@ -29,6 +30,7 @@ const updateProfileSchema = z
         "Invalid phone number (Use nigerian format)",
       )
       .optional(),
+    preferredLanguage: z.enum(LANGUAGES).optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "No fields to update",
@@ -95,13 +97,13 @@ export async function PATCH(req: NextRequest) {
       const user = await User.findByIdAndUpdate(
         payload.userId,
         { profilePicture: stored.url },
-        { new: true },
+        { returnDocument: "after" },
       ).select("-password");
 
       return NextResponse.json({ user });
     }
 
-    // JSON update — name, email, phone
+    // JSON update — name, email, phone, language
     const body = await readJson(req);
     const parsed = updateProfileSchema.safeParse(body);
 
@@ -115,7 +117,7 @@ export async function PATCH(req: NextRequest) {
     await connectDB();
 
     /**
-     * Only these three fields reach the update. The schema strips
+     * Only these four fields reach the update. The schema strips
      * everything else, so role, clinicId, isVerified, and password stay
      * out of reach of a profile edit.
      */
@@ -123,11 +125,12 @@ export async function PATCH(req: NextRequest) {
     if (parsed.data.name) update.name = parsed.data.name;
     if (parsed.data.email) update.email = parsed.data.email;
     if (parsed.data.phone) update.phone = parsed.data.phone;
+    if (parsed.data.preferredLanguage) update.preferredLanguage = parsed.data.preferredLanguage;
 
     const user = await User.findByIdAndUpdate(
       payload.userId,
       { $set: update },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     ).select("-password");
 
     if (!user) {

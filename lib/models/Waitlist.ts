@@ -8,7 +8,6 @@ export interface IWaitlist extends Document {
   date: Date;
   timeSlot: string;
   reason?: string;
-  position: number; // order in the queue
   status:
     | "waiting"
     | "notified"
@@ -37,7 +36,6 @@ const WaitlistSchema = new Schema<IWaitlist>(
     date: { type: Date, required: true },
     timeSlot: { type: String, required: true },
     reason: { type: String },
-    position: { type: Number, required: true },
     status: {
       type: String,
       enum: [
@@ -58,7 +56,9 @@ const WaitlistSchema = new Schema<IWaitlist>(
   { timestamps: true },
 );
 
-WaitlistSchema.index({ doctorId: 1, status: 1, position: 1 });
+// Queue order is first come, first served: oldest createdAt first.
+WaitlistSchema.index({ doctorId: 1, status: 1, createdAt: 1 });
+WaitlistSchema.index({ appointmentId: 1, status: 1 });
 
 export default mongoose.models.Waitlist ||
   mongoose.model<IWaitlist>("Waitlist", WaitlistSchema);

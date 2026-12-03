@@ -75,7 +75,7 @@ export async function PATCH(req: NextRequest) {
     const user = await User.findByIdAndUpdate(
       payload.userId,
       { preferredDoctorId },
-      { new: true },
+      { returnDocument: "after" },
     ).select("-password");
 
     return NextResponse.json({ user });

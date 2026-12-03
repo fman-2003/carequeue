@@ -3,27 +3,20 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import Slide from "@mui/material/Slide";
-import useScrollTrigger from "@mui/material/useScrollTrigger";
 import { motion } from "motion/react";
+import { useHideOnScroll } from "@/components/motion/useHideOnScroll";
+import { SPRING_SNAPPY } from "@/components/motion/springs";
 import { styles } from "../app/styles";
-
-function HideOnScroll({ children }: { children: React.ReactElement }) {
-  const trigger = useScrollTrigger();
-
-  return (
-    <Slide appear={false} direction="down" in={!trigger}>
-      {children}
-    </Slide>
-  );
-}
 
 function LandingNav() {
   const [menuOpen, setMenuOpen] = useState(false);
+  const hidden = useHideOnScroll();
 
   return (
-    <HideOnScroll>
-      <nav className="fixed top-0 left-0 right-0 z-54 bg-white/80 backdrop-blur-md border-b border-neutral-200/60">
+      <motion.nav
+        animate={{ y: hidden && !menuOpen ? "-100%" : 0 }}
+        transition={SPRING_SNAPPY}
+        className="fixed top-0 left-0 right-0 z-54 bg-white/80 backdrop-blur-md border-b border-neutral-200/60">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
           {/* Logo */}
           <Link href="/" className="flex items-center gap-2">
@@ -106,8 +99,7 @@ function LandingNav() {
             </div>
           </div>
         )}
-      </nav>
-    </HideOnScroll>
+      </motion.nav>
   );
 }
 
@@ -123,20 +115,20 @@ function Hero() {
         }}
       />
       <div className="absolute top-20 right-20 w-96 h-96 bg-primary/20 rounded-full blur-3xl" />
-      <div className="absolute bottom-20 left-20 w-80 h-80 bg-secondary/20 rounded-full blur-3xl" />
+      <div className="absolute bottom-20 left-20 w-80 h-80 bg-info/20 rounded-full blur-3xl" />
 
       <div className="relative max-w-6xl mx-auto px-6 py-20 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center">
         <div>
           <div className="animate-pulse inline-flex items-center gap-2 bg-primary/10 border border-primary/20 rounded-full px-4 py-1.5 mb-6">
-            <div className="w-1.5 h-1.5 rounded-full bg-secondary" />
-            <span className="text-secondary text-xs font-medium">
+            <div className="w-1.5 h-1.5 rounded-full bg-info" />
+            <span className="text-info text-xs font-medium">
               Built for Nigerian Healthcare
             </span>
           </div>
 
           <h1 className="text-5xl lg:text-6xl font-bold text-white leading-tight mb-6">
             <p className="xl:block lg:block inline">Healthcare </p>
-            <span className="xl:block lg:block xs:block text-5xl font-bold lg:text-6xl bg-linear-to-r from-primary-300 to-secondary bg-clip-text text-transparent">
+            <span className="xl:block lg:block xs:block text-5xl font-bold lg:text-6xl bg-linear-to-r from-primary-300 to-info bg-clip-text text-transparent">
               Scheduling
             </span>
             <p className="block text-5xl lg:text-6xl font-bold text-white leading-tight">
@@ -266,7 +258,7 @@ function Hero() {
                     className={`text-xs px-2 py-0.5 rounded-full ${
                       appt.status === "confirmed"
                         ? "bg-success/20 text-green-300"
-                        : "bg-accent/20 text-amber-300"
+                        : "bg-warning/20 text-amber-300"
                     }`}
                   >
                     {appt.status}
@@ -302,7 +294,7 @@ function Hero() {
           </div>
 
           {/* Floating badge */}
-          <div className="absolute -top-4 -right-4 bg-accent text-white text-xs font-bold px-3 py-1.5 rounded-full shadow-medium hover:animate-bounce-soft cursor-default">
+          <div className="absolute -top-4 -right-4 bg-warning text-white text-xs font-bold px-3 py-1.5 rounded-full shadow-medium hover:animate-bounce-soft cursor-default">
             AI-Powered ✦
           </div>
         </div>
@@ -331,7 +323,7 @@ function ProblemStatement() {
     {
       icon: "📞",
       title: "Phone calls to book",
-      desc: "Booking an appointment means calling the clinic, being put on hold, and hoping the receptionist wrote it down correctly.",
+      desc: "Booking an appointment means calling the clinic, being put on hold, and hoping someone wrote it down correctly.",
     },
   ];
 
@@ -383,8 +375,8 @@ function Features() {
       icon: "🤖",
       title: "AI Scheduling Assistant",
       desc: "Patients describe what they need in plain English. CareQueue's AI finds the best matching slot and books it instantly.",
-      color: "bg-secondary-light",
-      accent: "text-secondary-dark",
+      color: "bg-info-light",
+      accent: "text-info-dark",
     },
     {
       icon: "📲",
@@ -397,8 +389,8 @@ function Features() {
       icon: "📊",
       title: "No-Show Prediction",
       desc: "A TensorFlow.js model scores every appointment with a risk probability, allowing proactive outreach before a no-show.",
-      color: "bg-accent-light",
-      accent: "text-accent-dark",
+      color: "bg-warning-light",
+      accent: "text-warning-dark",
     },
     {
       icon: "🔄",
@@ -411,8 +403,8 @@ function Features() {
       icon: "🏥",
       title: "Built-in EHR",
       desc: "Doctors record clinical notes, vitals, prescriptions, and lab orders after each visit. Patients see a safe summary.",
-      color: "bg-secondary-light",
-      accent: "text-secondary-dark",
+      color: "bg-info-light",
+      accent: "text-info-dark",
     },
   ];
 
@@ -420,11 +412,11 @@ function Features() {
     <section id="features" className="py-24 bg-neutral-50">
       <div className="max-w-6xl mx-auto px-6">
         <div className="text-center mb-16">
-          <span className="text-secondary text-sm font-semibold uppercase tracking-widest">
+          <span className="text-info text-sm font-semibold uppercase tracking-widest">
             Features
           </span>
           <h2 className="text-4xl font-bold text-neutral-900 mt-3 mb-4">
-            Everything a clinic <span className="text-accent">needs.</span>
+            Everything a clinic <span className="text-warning">needs.</span>
             <br />
           </h2>
           <p className="text-neutral-500 text-lg max-w-xl mx-auto">
@@ -494,9 +486,9 @@ function HowItWorks() {
 
   const roleColors: Record<string, string> = {
     Admin: "bg-primary-light text-primary",
-    Patient: "bg-secondary-light text-secondary-dark",
+    Patient: "bg-info-light text-info-dark",
     Doctor: "bg-success-light text-success-text",
-    System: "bg-accent-light text-accent-dark",
+    System: "bg-warning-light text-warning-dark",
   };
 
   return (
@@ -508,7 +500,7 @@ function HowItWorks() {
           </span>
           <h2 className="text-4xl font-bold text-neutral-900 mt-3">
             From registration to first visit
-            <span className="text-secondary"> in minutes.</span>
+            <span className="text-info"> in minutes.</span>
           </h2>
         </div>
 
@@ -556,7 +548,7 @@ function ForClinics() {
     {
       role: "For Doctors",
       icon: "👨🏽‍⚕️",
-      color: "border-t-secondary",
+      color: "border-t-info",
       points: [
         "See your full daily schedule at a glance",
         "Confirm or reject bookings directly from WhatsApp",
@@ -568,7 +560,7 @@ function ForClinics() {
     {
       role: "For Clinic Admins",
       icon: "🏥",
-      color: "border-t-accent",
+      color: "border-t-warning",
       points: [
         "Complete visibility across all clinic appointments",
         "Monitor doctor performance and no-show rates",
@@ -583,7 +575,7 @@ function ForClinics() {
     <section id="roles" className="py-24 bg-neutral-50">
       <div className="max-w-6xl mx-auto px-6">
         <div className="text-center mb-16">
-          <span className="text-secondary text-sm font-semibold uppercase tracking-widest">
+          <span className="text-info text-sm font-semibold uppercase tracking-widest">
             Built for Everyone
           </span>
           <h2 className="text-4xl font-bold text-neutral-900 mt-3">
@@ -633,7 +625,7 @@ function CTA() {
 
       <div className="relative max-w-3xl mx-auto px-6 text-center">
         <h2 className="text-4xl font-bold text-black mb-4">
-          Ready to modernise <span className="text-accent">your clinic?</span>
+          Ready to modernise <span className="text-warning">your clinic?</span>
         </h2>
         <p className="text-neutral-500 text-lg mb-8 max-w-xl mx-auto">
           Join forward-thinking Nigerian clinics already using CareQueue to

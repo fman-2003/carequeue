@@ -1,441 +1,276 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState } from "react";
-import { fetchSession } from "@/lib/auth/getSession";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import useSWR from "swr";
+import { TriangleAlert } from "lucide-react";
+import { toast } from "sonner";
 import ConfirmModal from "@/components/ConfirmModal";
 import InviteCodesSection from "@/components/clinic/InviteCodeSection";
-import PageWrapper from "@/components/layout/PageWrapper";
+import { DataCard } from "@/components/dashboard/DataCard";
+import { Field } from "@/components/forms/fields";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
+import { cn } from "@/lib/utils";
 
-const NIGERIAN_STATES = [
-  "Abia",
-  "Adamawa",
-  "Akwa Ibom",
-  "Anambra",
-  "Bauchi",
-  "Bayelsa",
-  "Benue",
-  "Borno",
-  "Cross River",
-  "Delta",
-  "Ebonyi",
-  "Edo",
-  "Ekiti",
-  "Enugu",
-  "FCT",
-  "Gombe",
-  "Imo",
-  "Jigawa",
-  "Kaduna",
-  "Kano",
-  "Katsina",
-  "Kebbi",
-  "Kogi",
-  "Kwara",
-  "Lagos",
-  "Nasarawa",
-  "Niger",
-  "Ogun",
-  "Ondo",
-  "Osun",
-  "Oyo",
-  "Plateau",
-  "Rivers",
-  "Sokoto",
-  "Taraba",
-  "Yobe",
-  "Zamfara",
+/*
+ * The admin's clinic. Before it exists: a one-time create form (a clinic
+ * cannot be edited after). After: its details and the doctor invite codes.
+ */
+
+type Clinic = {
+  _id: string;
+  name: string;
+  address: string;
+  phone: string;
+  email: string;
+  state: string;
+  lga: string;
+  openingTime: string;
+  closingTime: string;
+  slotDurationMinutes: number;
+  workingDays: number[];
+};
+
+const STATES = [
+  "Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", "Benue", "Borno", "Cross River", "Delta",
+  "Ebonyi", "Edo", "Ekiti", "Enugu", "FCT", "Gombe", "Imo", "Jigawa", "Kaduna", "Kano", "Katsina", "Kebbi",
+  "Kogi", "Kwara", "Lagos", "Nasarawa", "Niger", "Ogun", "Ondo", "Osun", "Oyo", "Plateau", "Rivers", "Sokoto",
+  "Taraba", "Yobe", "Zamfara",
 ];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const SLOT_LENGTHS = [15, 20, 30, 45, 60];
+// Same rule as the server (lib/validations/clinic.schema.ts), checked after spaces are removed.
+const NG_PHONE = /^(\+234|0)[789][01]\d{8}$/;
 
-const WORKING_DAYS = [
-  { label: "Sun", value: 0 },
-  { label: "Mon", value: 1 },
-  { label: "Tue", value: 2 },
-  { label: "Wed", value: 3 },
-  { label: "Thu", value: 4 },
-  { label: "Fri", value: 5 },
-  { label: "Sat", value: 6 },
-];
+export default function ClinicPage() {
+  const { data, error, mutate } = useSWR<{ clinic: Clinic | null }>("/api/clinics/mine", fetcher);
 
-export default function CreateClinicPage() {
-  const [existingClinic, setExistingClinic] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
-  const [showCreateModal, setShowCreateModal] = useState(false);
+  if (error && !data)
+    return (
+      <p className="text-sm text-error-text" role="alert">
+        {error.message}
+      </p>
+    );
+  if (!data)
+    return (
+      <div className="max-w-3xl space-y-4" aria-busy="true" aria-label="Loading clinic">
+        <Skeleton className="h-56 w-full rounded-xl" />
+        <Skeleton className="h-40 w-full rounded-xl" />
+      </div>
+    );
 
+  return data.clinic ? (
+    <div className="max-w-3xl space-y-4">
+      <ClinicDetails clinic={data.clinic} />
+      <InviteCodesSection />
+    </div>
+  ) : (
+    <CreateClinic onCreated={(clinic) => mutate({ clinic }, { revalidate: false })} />
+  );
+}
+
+function ClinicDetails({ clinic }: { clinic: Clinic }) {
+  const facts = [
+    ["Address", `${clinic.address}, ${clinic.lga}, ${clinic.state}`],
+    ["Phone", clinic.phone],
+    ["Email", clinic.email],
+    ["Hours", `${clinic.openingTime} to ${clinic.closingTime}`],
+    ["Visit length", `${clinic.slotDurationMinutes} minutes`],
+  ] as const;
+
+  return (
+    <DataCard title={clinic.name} description="Clinic details are fixed once created.">
+      <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
+        {facts.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="mt-0.5 break-words font-medium">{value}</dd>
+          </div>
+        ))}
+        <div>
+          <dt className="text-xs text-muted-foreground">Open on</dt>
+          <dd className="mt-1 flex flex-wrap gap-1">
+            {DAYS.map((d, i) => (
+              <span
+                key={d}
+                className={cn(
+                  "rounded-md px-2 py-0.5 text-xs",
+                  clinic.workingDays.includes(i) ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground line-through",
+                )}
+              >
+                {d}
+              </span>
+            ))}
+          </dd>
+        </div>
+      </dl>
+    </DataCard>
+  );
+}
+
+function CreateClinic({ onCreated }: { onCreated: (clinic: Clinic) => void }) {
+  const router = useRouter();
+  const me = useSWR<{ user: { email: string } }>("/api/users/me", fetcher);
   const [form, setForm] = useState({
     name: "",
     address: "",
     phone: "",
-    email: "",
     state: "",
     lga: "",
     openingTime: "08:00",
     closingTime: "17:00",
     slotDurationMinutes: 30,
-    workingDays: [1, 2, 3, 4, 5] as number[],
+    workingDays: [1, 2, 3, 4, 5],
   });
+  const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));
+  const email = me.data?.user.email ?? "";
+  const phone = form.phone.replace(/[\s-]/g, "");
 
-  useEffect(() => {
-    fetch("/api/clinics/mine")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.clinic) setExistingClinic(data.clinic);
-      })
-      .finally(() => setLoading(false));
-  }, []);
+  const problems = [
+    form.name.trim().length < 2 && "a clinic name",
+    form.address.trim().length < 5 && "the street address",
+    !form.state && "the state",
+    form.lga.trim().length < 2 && "the LGA",
+    !NG_PHONE.test(phone) && "a Nigerian phone number",
+    form.closingTime <= form.openingTime && "closing time after opening time",
+    form.workingDays.length === 0 && "at least one open day",
+  ].filter(Boolean) as string[];
 
-  useEffect(() => {
-    if (!existingClinic) {
-      fetch("/api/users/me")
-        .then((r) => r.json())
-        .then((userData) => {
-          setForm((prev) => ({
-            ...prev,
-            email: userData.user.email,
-          }));
-        });
-    }
-  }, [existingClinic]);
-
-  function toggleWorkingDay(day: number) {
-    setForm((f) => ({
-      ...f,
-      workingDays: f.workingDays.includes(day)
-        ? f.workingDays.filter((d) => d !== day)
-        : [...f.workingDays, day].sort(),
-    }));
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function create() {
+    setConfirming(false);
     setSaving(true);
     setError("");
-    setSuccess("");
-
     try {
-      const res = await fetch("/api/clinics", {
+      const { clinic } = await api<{ clinic: Clinic }>("/api/clinics", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, phone, email, name: form.name.trim(), address: form.address.trim(), lga: form.lga.trim() }),
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Failed to create clinic");
-        return;
-      }
-
-      // Creating a clinic changes the clinicId claim, so the server
-      // re-issued the session cookie. Refresh the cached display fields.
-      await fetchSession();
-
-      setSuccess("Clinic created successfully ✅");
-      setExistingClinic(data.clinic);
-    } catch {
-      setError("Something went wrong");
+      toast.success(`${clinic.name} is ready`);
+      onCreated(clinic);
+      // The server re-issued the session with the new clinic; reload it.
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not create the clinic. Please try again.");
     } finally {
       setSaving(false);
     }
   }
 
-  if (loading)
-    return (
-      <PageWrapper>
-        <p className="text-neutral-500">Loading...</p>
-      </PageWrapper>
-    );
-
-  if (existingClinic) {
-    return (
-      <PageWrapper>
-        <div className="max-w-lg">
-          <div className="bg-white border border-neutral-200 rounded-xl p-6 flex flex-col gap-3 text-sm">
-            <div>
-              <p className="text-xs text-neutral-400 uppercase tracking-wide">
-                Name
-              </p>
-              <p className="font-semibold text-neutral-800 mt-0.5">
-                {existingClinic.name}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-neutral-400 uppercase tracking-wide">
-                Address
-              </p>
-              <p className="text-neutral-700 mt-0.5">
-                {existingClinic.address}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-neutral-400 uppercase tracking-wide">
-                State / LGA
-              </p>
-              <p className="text-neutral-700 mt-0.5">
-                {existingClinic.state} · {existingClinic.lga}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-neutral-400 uppercase tracking-wide">
-                Hours
-              </p>
-              <p className="text-neutral-700 mt-0.5">
-                {existingClinic.openingTime} — {existingClinic.closingTime}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-neutral-400 uppercase tracking-wide">
-                Slot Duration
-              </p>
-              <p className="text-neutral-700 mt-0.5">
-                {existingClinic.slotDurationMinutes} minutes
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-neutral-400 uppercase tracking-wide">
-                Working Days
-              </p>
-              <div className="flex gap-2 mt-1 flex-wrap">
-                {WORKING_DAYS.filter((d) =>
-                  existingClinic.workingDays.includes(d.value),
-                ).map((d) => (
-                  <span
-                    key={d.value}
-                    className="px-2 py-0.5 bg-primary-50 text-primary-600 rounded-lg text-xs"
-                  >
-                    {d.label}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-          <InviteCodesSection />
-        </div>
-      </PageWrapper>
-    );
-  }
-
   return (
-    <PageWrapper>
-      <div className="max-w-lg">
-        <h2 className="text-xl font-bold text-neutral-800 mb-2">
-          Create Clinic
-        </h2>
-        <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 mb-4">
-          <p className="text-sm text-amber-700">
-            ⚠️ You can only create one clinic and cannot edit it after creation.
-            Please fill in the details carefully.
-          </p>
-        </div>
-
-        {error && (
-          <div className="bg-error-light text-error-text text-sm px-4 py-3 rounded-lg mb-4">
-            {error}
-          </div>
-        )}
-        {success && (
-          <div className="bg-success-light text-success-text text-sm px-4 py-3 rounded-lg mb-4">
-            {success}
-          </div>
-        )}
-
-        <form
-          // onSubmit={handleSubmit}
-          className="bg-white border border-neutral-200 rounded-xl p-6 flex flex-col gap-4"
-        >
-          <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">
-              Clinic Name
-            </label>
-            <input
-              type="text"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-              className="text-black w-full border border-neutral-300 rounded-lg px-3 py-2 text-sm"
-              placeholder="e.g. CareQueue General Hospital"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">
-              Address
-            </label>
-            <input
-              type="text"
-              value={form.address}
-              onChange={(e) => setForm({ ...form, address: e.target.value })}
-              className="text-black w-full border border-neutral-300 rounded-lg px-3 py-2 text-sm"
-              placeholder="e.g. 12 Hospital Road"
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">
-                Phone
-              </label>
-              <input
-                type="text"
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                className="text-black w-full border border-neutral-300 rounded-lg px-3 py-2 text-sm"
-                placeholder="+2348012345678"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">
-                Email
-              </label>
-              <input
-                type="email"
-                value={form.email}
-                disabled
-                className="text-black w-full border border-neutral-300 rounded-lg px-3 py-2 text-sm"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">
-                State
-              </label>
-              <select
-                value={form.state}
-                onChange={(e) => setForm({ ...form, state: e.target.value })}
-                className="text-black w-full border border-neutral-300 rounded-lg px-3 py-2 text-sm"
-                required
-              >
-                <option className="text-black" value="">
-                  Select state
-                </option>
-                {NIGERIAN_STATES.map((s) => (
-                  <option className="text-black" key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">
-                LGA
-              </label>
-              <input
-                type="text"
-                value={form.lga}
-                onChange={(e) => setForm({ ...form, lga: e.target.value })}
-                className="text-black w-full border border-neutral-300 rounded-lg px-3 py-2 text-sm"
-                placeholder="e.g. Ilorin South"
-                required
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">
-                Opening Time
-              </label>
-              <input
-                type="time"
-                value={form.openingTime}
-                onChange={(e) =>
-                  setForm({ ...form, openingTime: e.target.value })
-                }
-                className="text-black w-full border border-neutral-300 rounded-lg px-3 py-2 text-sm"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-neutral-700 mb-1">
-                Closing Time
-              </label>
-              <input
-                type="time"
-                value={form.closingTime}
-                onChange={(e) =>
-                  setForm({ ...form, closingTime: e.target.value })
-                }
-                className="text-black w-full border border-neutral-300 rounded-lg px-3 py-2 text-sm"
-                required
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-1">
-              Slot Duration (minutes)
-            </label>
-            <select
-              value={form.slotDurationMinutes}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  slotDurationMinutes: Number(e.target.value),
-                })
-              }
-              className="text-black w-full border border-neutral-300 rounded-lg px-3 py-2 text-sm"
-            >
-              {[15, 20, 30, 45, 60].map((d) => (
-                <option className="text-black" key={d} value={d}>
-                  {d} minutes
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-neutral-700 mb-2">
-              Working Days
-            </label>
-            <div className="flex gap-2 flex-wrap">
-              {WORKING_DAYS.map((day) => (
-                <button
-                  key={day.value}
-                  type="button"
-                  onClick={() => toggleWorkingDay(day.value)}
-                  className={`px-3 py-1.5 rounded-lg text-sm font-medium transition ${
-                    form.workingDays.includes(day.value)
-                      ? "bg-primary-600 text-white"
-                      : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
-                  }`}
-                >
-                  {day.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowCreateModal(true)}
-            disabled={saving}
-            className="w-full bg-primary-600 text-white py-2 rounded-lg font-medium hover:bg-primary-700 disabled:opacity-50 transition"
-          >
-            {saving ? "Creating..." : "Create Clinic"}
-          </button>
-        </form>
-        {showCreateModal && (
-          <ConfirmModal
-            title="Create Clinic"
-            message="Once created, your clinic details cannot be edited. Please review everything carefully before confirming."
-            confirmText="Yes, Create Clinic"
-            onConfirm={() => {
-              setShowCreateModal(false);
-              handleSubmit(new Event("submit") as any);
-            }}
-            onCancel={() => setShowCreateModal(false)}
-          />
-        )}
+    <div className="max-w-3xl space-y-4">
+      <div className="flex gap-3 rounded-xl border border-warning-text/20 bg-warning-light px-4 py-3 text-sm text-warning-text">
+        <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <p>You can create one clinic, and its details cannot be changed later. Please check each field.</p>
       </div>
-    </PageWrapper>
+
+      <DataCard title="Your clinic" description="Patients see the name, address and hours when they book.">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Field id="name" label="Clinic name" required>
+              <Input id="name" maxLength={120} value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="For example: Oke-Ado Family Clinic" />
+            </Field>
+          </div>
+          <div className="sm:col-span-2">
+            <Field id="address" label="Street address" required>
+              <Input id="address" maxLength={200} value={form.address} onChange={(e) => set("address", e.target.value)} />
+            </Field>
+          </div>
+          <Field id="state" label="State" required>
+            <Select value={form.state} onValueChange={(v) => set("state", v)}>
+              <SelectTrigger id="state" className="w-full">
+                <SelectValue placeholder="Choose a state" />
+              </SelectTrigger>
+              <SelectContent>
+                {STATES.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {s}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field id="lga" label="LGA" required>
+            <Input id="lga" maxLength={100} value={form.lga} onChange={(e) => set("lga", e.target.value)} placeholder="For example: Ilorin South" />
+          </Field>
+          <Field id="phone" label="Phone" required>
+            <Input id="phone" type="tel" maxLength={20} value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="0803 000 0000" />
+          </Field>
+          <Field id="email" label="Email">
+            <Input id="email" type="email" value={email} disabled />
+          </Field>
+        </div>
+      </DataCard>
+
+      <DataCard title="Opening hours" description="Booking slots are made from these.">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field id="openingTime" label="Opens">
+            <Input id="openingTime" type="time" value={form.openingTime} onChange={(e) => set("openingTime", e.target.value)} />
+          </Field>
+          <Field id="closingTime" label="Closes">
+            <Input id="closingTime" type="time" value={form.closingTime} onChange={(e) => set("closingTime", e.target.value)} />
+          </Field>
+          <Field id="slot" label="Visit length">
+            <Select value={String(form.slotDurationMinutes)} onValueChange={(v) => set("slotDurationMinutes", Number(v))}>
+              <SelectTrigger id="slot" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {SLOT_LENGTHS.map((m) => (
+                  <SelectItem key={m} value={String(m)}>
+                    {m} minutes
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        </div>
+        <fieldset className="mt-4">
+          <legend className="mb-2 text-sm font-medium">Open on</legend>
+          <div className="flex flex-wrap gap-2">
+            {DAYS.map((d, i) => {
+              const on = form.workingDays.includes(i);
+              return (
+                <Button
+                  key={d}
+                  type="button"
+                  size="sm"
+                  variant={on ? "default" : "outline"}
+                  aria-pressed={on}
+                  onClick={() => set("workingDays", on ? form.workingDays.filter((x) => x !== i) : [...form.workingDays, i].sort((a, b) => a - b))}
+                >
+                  {d}
+                </Button>
+              );
+            })}
+          </div>
+        </fieldset>
+      </DataCard>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-4">
+        <p className={cn("text-[13px]", error ? "text-error-text" : "text-muted-foreground")} role={error ? "alert" : undefined}>
+          {error || (problems.length ? `Still needed: ${problems.join(", ")}.` : "Ready. You will be asked to confirm.")}
+        </p>
+        <Button onClick={() => setConfirming(true)} disabled={saving || problems.length > 0 || !email}>
+          {saving ? "Creating…" : "Create clinic"}
+        </Button>
+      </div>
+
+      {confirming && (
+        <ConfirmModal
+          title={`Create ${form.name.trim()}?`}
+          message="Clinic details cannot be changed after this. Check the name, address and hours first."
+          confirmText="Create clinic"
+          onConfirm={create}
+          onCancel={() => setConfirming(false)}
+        />
+      )}
+    </div>
   );
 }
