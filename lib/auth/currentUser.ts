@@ -52,3 +52,19 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
     return null; // bad, expired or tampered token
   }
 });
+
+/**
+ * True when the request carries a valid session cookie. It reads no
+ * database: the public pages use it only to pick a nav label ("Dashboard"
+ * or "Sign in"), and the dashboard checks the account properly.
+ */
+export async function hasSession(): Promise<boolean> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return false;
+  try {
+    verifyToken(token);
+    return true;
+  } catch {
+    return false; // expired or tampered: show the signed-out nav
+  }
+}

@@ -9,7 +9,7 @@ import { useSession } from "@/components/layout/SessionProvider";
 import ConfirmModal from "@/components/ConfirmModal";
 import ChangeClinicFlow from "@/components/clinic/ChangeClinicFlow";
 import { DataCard } from "@/components/dashboard/DataCard";
-import { Field, PasswordInput } from "@/components/forms/fields";
+import { Field, PasswordChecklist, PasswordInput, passwordRules } from "@/components/forms/fields";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -280,12 +280,7 @@ function PasswordCard() {
   const [error, setError] = useState("");
   const set = (key: keyof typeof form, value: string) => setForm((f) => ({ ...f, [key]: value }));
 
-  // The server rules (lib/validations/auth.schema.ts), shown as a checklist.
-  const rules = [
-    { ok: form.newPassword.length >= 8, label: "8 or more characters" },
-    { ok: /[a-zA-Z]/.test(form.newPassword) && /[0-9]/.test(form.newPassword), label: "A letter and a number" },
-    { ok: !!form.confirmPassword && form.newPassword === form.confirmPassword, label: "Both new passwords match" },
-  ];
+  const rules = passwordRules(form.newPassword, form.confirmPassword);
   const ready = !!form.currentPassword && rules.every((r) => r.ok);
 
   async function save(e: React.FormEvent) {
@@ -318,15 +313,7 @@ function PasswordCard() {
             <PasswordInput id="confirmPassword" autoComplete="new-password" maxLength={72} value={form.confirmPassword} onChange={(e) => set("confirmPassword", e.target.value)} />
           </Field>
         </div>
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]" aria-label="Password rules">
-          {rules.map((r) => (
-            <li key={r.label} className={cn("flex items-center gap-1.5", r.ok ? "text-success-text" : "text-muted-foreground")}>
-              <Check className={cn("size-3.5", !r.ok && "opacity-30")} aria-hidden="true" />
-              {r.label}
-              <span className="sr-only">{r.ok ? "(done)" : "(not yet)"}</span>
-            </li>
-          ))}
-        </ul>
+        <PasswordChecklist rules={rules} />
         {error && (
           <p className="text-sm text-error-text" role="alert">
             {error}

@@ -14,6 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
+// The same phone rule as the server, checked after spaces are removed.
+import { NG_PHONE } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 /*
@@ -43,8 +45,6 @@ const STATES = [
 ];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const SLOT_LENGTHS = [15, 20, 30, 45, 60];
-// Same rule as the server (lib/validations/clinic.schema.ts), checked after spaces are removed.
-const NG_PHONE = /^(\+234|0)[789][01]\d{8}$/;
 
 export default function ClinicPage() {
   const { data, error, mutate } = useSWR<{ clinic: Clinic | null }>("/api/clinics/mine", fetcher);

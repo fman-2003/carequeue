@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
-import { AVATAR_MAX_BYTES } from "@/lib/constants";
+import { AVATAR_MAX_BYTES, NG_PHONE } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 
 /*
@@ -24,7 +24,6 @@ import { cn } from "@/lib/utils";
 type User = { name: string; email: string; phone?: string; role: string; profilePicture?: string };
 
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const NG_PHONE = /^(\+234|0)[789][01]\d{8}$/;
 const initials = (name: string) =>
   name
     .split(/\s+/)

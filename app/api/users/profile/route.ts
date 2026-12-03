@@ -9,7 +9,7 @@ import { validateAvatar } from "@/lib/security/fileValidation";
 import { uploadAvatar } from "@/lib/services/storage.service";
 import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { handleServiceError, readJson } from "@/lib/security/errors";
-import { LANGUAGES } from "@/lib/constants";
+import { LANGUAGES, NG_PHONE } from "@/lib/constants";
 
 const updateProfileSchema = z
   .object({
@@ -25,10 +25,7 @@ const updateProfileSchema = z
     phone: z
       .string()
       .trim()
-      .regex(
-        /^(\+234|0)[789][01]\d{8}$/,
-        "Invalid phone number (Use nigerian format)",
-      )
+      .regex(NG_PHONE, "Invalid phone number (Use nigerian format)")
       .optional(),
     preferredLanguage: z.enum(LANGUAGES).optional(),
   })
