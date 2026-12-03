@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Eye, EyeOff, Plus, X } from "lucide-react";
+import { Check, Eye, EyeOff, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -84,6 +84,30 @@ export function ListField({
         </ul>
       )}
     </div>
+  );
+}
+
+/** The server's password rules (lib/validations/auth.schema.ts), checked as the user types. */
+export function passwordRules(password: string, confirm: string) {
+  return [
+    { ok: password.length >= 8, label: "8 or more characters" },
+    { ok: /[a-zA-Z]/.test(password) && /[0-9]/.test(password), label: "A letter and a number" },
+    { ok: !!confirm && password === confirm, label: "Both passwords match" },
+  ];
+}
+
+/** The rules above as a live checklist under a new-password field. */
+export function PasswordChecklist({ rules, className }: { rules: ReturnType<typeof passwordRules>; className?: string }) {
+  return (
+    <ul className={cn("flex flex-wrap gap-x-4 gap-y-1 text-[13px]", className)} aria-label="Password rules">
+      {rules.map((r) => (
+        <li key={r.label} className={cn("flex items-center gap-1.5", r.ok ? "text-success-text" : "text-muted-foreground")}>
+          <Check className={cn("size-3.5", !r.ok && "opacity-30")} aria-hidden="true" />
+          {r.label}
+          <span className="sr-only">{r.ok ? "(done)" : "(not yet)"}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
