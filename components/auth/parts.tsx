@@ -1,14 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { Eye, EyeOff, LoaderCircle, type LucideIcon } from "lucide-react";
 import { Mark } from "@/components/layout/Mark";
 import { api, ApiError } from "@/lib/hooks/fetcher";
 import { cn } from "@/lib/utils";
 
-/** Shared pieces of the login and signup forms. */
+/** Shared pieces of the auth forms (sign in, sign up, forgot and reset password). */
 
 export const EMAIL = /^\S+@\S+\.\S+$/;
 
@@ -117,11 +117,29 @@ export function FormError({ message }: { message: string }) {
 }
 
 /**
- * Posts the form to an auth route. The server sets the session cookie, so
- * on success we only move on to the dashboard. `replace` keeps the form
- * out of the back button.
+ * The panel that replaces a form once it has worked. Focus moves to it,
+ * so keyboard and screen reader users land on the result.
  */
-export function useAuthPost(url: string) {
+export function DonePanel({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children: React.ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => panel.current?.focus(), []);
+  return (
+    <div ref={panel} tabIndex={-1} role="status" className="rounded-2xl border border-border bg-card p-6 text-center outline-none">
+      <span className="mx-auto grid size-11 place-items-center rounded-full bg-success-light text-success-text">
+        <Icon className="size-5" aria-hidden="true" />
+      </span>
+      <h2 className="mt-4 font-heading text-xl tracking-[-0.02em]">{title}</h2>
+      <div className="mt-2 space-y-4 text-[14.5px] leading-relaxed text-muted-foreground">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * Posts the form to an auth route. By default it then moves on to the
+ * dashboard (the server set the session cookie); `replace` keeps the form
+ * out of the back button. Pass `onDone` to do something else on success.
+ */
+export function useAuthPost(url: string, onDone?: () => void) {
   const router = useRouter();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -132,6 +150,11 @@ export function useAuthPost(url: string) {
     setError("");
     try {
       await api(url, { method: "POST", body: JSON.stringify(body) });
+      if (onDone) {
+        onDone();
+        setLoading(false);
+        return;
+      }
       router.replace("/dashboard");
       // Loading stays on while the dashboard loads.
     } catch (err) {

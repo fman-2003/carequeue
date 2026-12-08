@@ -22,6 +22,9 @@ export interface IUser extends Document {
   preferredLanguage: Language;
   phone?: string;
   isVerified: boolean;
+  sessionVersion: number;
+  passwordResetHash?: string;
+  passwordResetExpires?: Date;
   createdAt: Date;
   updatedAt: Date;
 
@@ -73,6 +76,19 @@ const UserSchema = new Schema<IUser>(
      */
     phone: { type: String, unique: true, sparse: true, trim: true },
     isVerified: { type: Boolean, default: false },
+    /**
+     * Copied into every session token. Raising it (password reset or
+     * change) ends every older session, because their tokens then carry
+     * a lower number. See lib/auth/sessionVersion.ts.
+     */
+    sessionVersion: { type: Number, default: 0 },
+    /**
+     * A password reset link's token is never stored, only its SHA-256
+     * hash, so a database leak cannot be turned into working links.
+     * Cleared when the link is used; a new request replaces it.
+     */
+    passwordResetHash: { type: String, select: false, index: { sparse: true } },
+    passwordResetExpires: { type: Date, select: false },
   },
   { timestamps: true },
 );
@@ -87,6 +103,8 @@ UserSchema.set("toJSON", {
   transform: (_doc, ret) => {
     const plain = ret as unknown as Record<string, unknown>;
     delete plain.password;
+    delete plain.passwordResetHash;
+    delete plain.passwordResetExpires;
     delete plain.__v;
     return plain;
   },

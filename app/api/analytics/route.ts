@@ -14,7 +14,7 @@ const querySchema = z.object({
  * for admins, the doctor's own bookings, or the patient's own.
  */
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const parsed = querySchema.safeParse(Object.fromEntries(req.nextUrl.searchParams));

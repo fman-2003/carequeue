@@ -9,7 +9,7 @@ import { handleServiceError } from "@/lib/security/errors";
 type Params = { params: Promise<{ patientId: string }> };
 
 export async function GET(req: NextRequest, { params }: Params) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const { patientId } = await params;

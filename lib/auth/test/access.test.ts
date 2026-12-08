@@ -40,7 +40,7 @@ describe("resolvePatientAccess", () => {
 
   it("gives a patient their own id and ignores no request parameter", async () => {
     const result = await resolvePatientAccess(
-      { userId: PATIENT_A, email: "a@test", role: "patient" },
+      { sv: 0, userId: PATIENT_A, email: "a@test", role: "patient" },
       null,
     );
     expect(result.error).toBeNull();
@@ -49,7 +49,7 @@ describe("resolvePatientAccess", () => {
 
   it("refuses a patient who names another patient's id", async () => {
     const result = await resolvePatientAccess(
-      { userId: PATIENT_A, email: "a@test", role: "patient" },
+      { sv: 0, userId: PATIENT_A, email: "a@test", role: "patient" },
       PATIENT_B,
     );
     expect(result.patientId).toBeNull();
@@ -60,7 +60,7 @@ describe("resolvePatientAccess", () => {
 
   it("refuses a role that no longer exists (receptionist)", async () => {
     const result = await resolvePatientAccess(
-      {
+      { sv: 0,
         userId: "staff-1",
         email: "r@test",
         role: "receptionist",
@@ -74,7 +74,7 @@ describe("resolvePatientAccess", () => {
 
   it("refuses an admin reading clinical records", async () => {
     const result = await resolvePatientAccess(
-      {
+      { sv: 0,
         userId: "admin-1",
         email: "ad@test",
         role: "admin",
@@ -90,7 +90,7 @@ describe("resolvePatientAccess", () => {
     mocks.user.exists.mockResolvedValue({ _id: PATIENT_A });
 
     const result = await resolvePatientAccess(
-      { userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
+      { sv: 0, userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
       PATIENT_A,
     );
 
@@ -110,7 +110,7 @@ describe("resolvePatientAccess", () => {
     mocks.user.exists.mockResolvedValue(null);
 
     const result = await resolvePatientAccess(
-      { userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_B },
+      { sv: 0, userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_B },
       PATIENT_A,
     );
 
@@ -120,7 +120,7 @@ describe("resolvePatientAccess", () => {
 
   it("refuses a doctor with no clinic on their session", async () => {
     const result = await resolvePatientAccess(
-      { userId: DOCTOR, email: "d@test", role: "doctor" },
+      { sv: 0, userId: DOCTOR, email: "d@test", role: "doctor" },
       PATIENT_A,
     );
     expect(result.patientId).toBeNull();
@@ -130,7 +130,7 @@ describe("resolvePatientAccess", () => {
 
   it("rejects an operator-injection payload in place of an id", async () => {
     const result = await resolvePatientAccess(
-      { userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
+      { sv: 0, userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
       { $ne: null },
     );
     expect(result.patientId).toBeNull();
@@ -155,7 +155,7 @@ describe("authorizeAppointment", () => {
 
   it("allows the patient on the appointment", async () => {
     const result = await authorizeAppointment(
-      { userId: PATIENT_A, email: "a@test", role: "patient" },
+      { sv: 0, userId: PATIENT_A, email: "a@test", role: "patient" },
       appointment._id,
     );
     expect(result.error).toBeNull();
@@ -163,7 +163,7 @@ describe("authorizeAppointment", () => {
 
   it("allows the assigned doctor", async () => {
     const result = await authorizeAppointment(
-      { userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
+      { sv: 0, userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
       appointment._id,
     );
     expect(result.error).toBeNull();
@@ -171,7 +171,7 @@ describe("authorizeAppointment", () => {
 
   it("refuses an unrelated patient", async () => {
     const result = await authorizeAppointment(
-      { userId: PATIENT_B, email: "b@test", role: "patient" },
+      { sv: 0, userId: PATIENT_B, email: "b@test", role: "patient" },
       appointment._id,
     );
     expect(result.appointment).toBeNull();
@@ -181,7 +181,7 @@ describe("authorizeAppointment", () => {
 
   it("refuses a doctor who is not the one assigned", async () => {
     const result = await authorizeAppointment(
-      {
+      { sv: 0,
         userId: "652f1a2b3c4d5e6f70819299",
         email: "other@test",
         role: "doctor",
@@ -192,7 +192,7 @@ describe("authorizeAppointment", () => {
     expect(result.error?.status).toBe(404);
   });
 
-  const admin = (clinicId: string) => ({ userId: "admin-1", email: "ad@test", role: "admin", clinicId });
+  const admin = (clinicId: string) => ({ userId: "admin-1", email: "ad@test", role: "admin", clinicId, sv: 0 });
 
   it("refuses an admin from a different clinic", async () => {
     const result = await authorizeAppointment(admin(CLINIC_B), appointment._id);
@@ -213,7 +213,7 @@ describe("authorizeAppointment", () => {
     // The patient's current clinic is no longer the doctor's.
     mocks.user.exists.mockResolvedValue(null);
     const result = await authorizeAppointment(
-      { userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
+      { sv: 0, userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
       appointment._id,
       { clinical: true },
     );
@@ -223,7 +223,7 @@ describe("authorizeAppointment", () => {
   it("gives the assigned doctor clinical access while the patient is at the clinic", async () => {
     mocks.user.exists.mockResolvedValue({ _id: PATIENT_A });
     const result = await authorizeAppointment(
-      { userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
+      { sv: 0, userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
       appointment._id,
       { clinical: true },
     );
@@ -232,7 +232,7 @@ describe("authorizeAppointment", () => {
 
   it("refuses the assigned doctor if the appointment belongs to another clinic", async () => {
     const result = await authorizeAppointment(
-      { userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_B },
+      { sv: 0, userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_B },
       appointment._id,
     );
     expect(result.error?.status).toBe(404);
@@ -240,7 +240,7 @@ describe("authorizeAppointment", () => {
 
   it("rejects a malformed appointment id before querying", async () => {
     const result = await authorizeAppointment(
-      { userId: PATIENT_A, email: "a@test", role: "patient" },
+      { sv: 0, userId: PATIENT_A, email: "a@test", role: "patient" },
       "not-an-id",
     );
     expect(result.error?.status).toBe(400);

@@ -9,7 +9,7 @@ import { handleServiceError, readJson } from "@/lib/security/errors";
 
 /** GET: may this patient change clinic now, and what would be cancelled. */
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const roleError = requireRole(payload.role, ["patient"]);
@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const roleError = requireRole(payload.role, ["patient"]);
@@ -54,6 +54,7 @@ export async function POST(req: NextRequest) {
       email: payload.email,
       role: payload.role,
       clinicId: parsed.data.toClinicId,
+      sv: payload.sv,
     });
     return setSessionCookie(NextResponse.json(result), token);
   } catch (err) {

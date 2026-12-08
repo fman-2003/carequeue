@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   // only admins can register a clinic
@@ -46,6 +46,7 @@ export async function POST(req: NextRequest) {
       email: payload.email,
       role: payload.role,
       clinicId: clinic._id.toString(),
+      sv: payload.sv,
     });
 
     return setSessionCookie(

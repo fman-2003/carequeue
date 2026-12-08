@@ -13,7 +13,7 @@ type World = Awaited<ReturnType<typeof seedTwoClinics>>;
 let world: World;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const asSession = (actor: { userId: string; role: string; clinicId: string }) => ({ ...actor, email: "" });
+const asSession = (actor: { userId: string; role: string; clinicId: string }) => ({ ...actor, email: "", sv: 0 });
 
 beforeAll(async () => {
   world = await seedTwoClinics();

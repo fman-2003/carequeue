@@ -16,7 +16,7 @@ import { handleServiceError, readJson } from "@/lib/security/errors";
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(req: NextRequest, { params }: Params) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const { id } = await params;
@@ -38,7 +38,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const { id } = await params;

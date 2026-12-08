@@ -76,6 +76,7 @@ export async function signupUser(data: SignupInput) {
       email: user.email,
       role: user.role,
       clinicId: user.clinicId?.toString(),
+      sv: user.sessionVersion ?? 0,
     });
 
     return {
@@ -137,6 +138,7 @@ export async function loginUser(data: LoginInput) {
     email: user.email,
     role: user.role,
     clinicId: user.clinicId?.toString(),
+    sv: user.sessionVersion ?? 0,
   });
 
   return {

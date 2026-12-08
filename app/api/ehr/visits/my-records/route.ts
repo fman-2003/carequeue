@@ -4,7 +4,7 @@ import { getVisitRecords } from "@/lib/services/ehr.service";
 import { handleServiceError } from "@/lib/security/errors";
 
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const roleError = requireRole(payload.role, ["patient"]);
