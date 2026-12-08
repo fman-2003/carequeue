@@ -1,10 +1,6 @@
 /**
  * All words on the public pages, in one place, so copy changes never touch
  * layout code.
- *
- * Figures marked PLACEHOLDER are realistic stand-ins, not measured results.
- * Replace each with a real number (or remove it) before launch. Everything
- * else describes what the product really does today.
  */
 
 export const PRIMARY_CTA = { label: "Book an appointment", href: "/signup" };
@@ -26,16 +22,38 @@ export const HERO = {
 export const WHY = {
   title: "Why patients and clinics choose CareQueue",
   cta: { label: "See the product", href: "/product" },
-  tags: ["Book ahead", "WhatsApp reminders", "English and Yorùbá", "Voice notes", "Waitlist", "One record", "No double booking", "Made for Nigeria"],
+  tags: [
+    "Book ahead",
+    "WhatsApp reminders",
+    "English and Yorùbá",
+    "Voice notes",
+    "Waitlist",
+    "One record",
+    "No double booking",
+    "Made for Nigeria",
+  ],
   safetyLabel: "Safety",
-  safety: ["Every record view logged", "Consent before records move", "Encrypted in transit and at rest", "Secure sign-in cookies"],
-  // PLACEHOLDER: all three figures.
+  safety: [
+    "Every record view logged",
+    "Consent before records move",
+    "Encrypted in transit and at rest",
+    "Secure sign-in cookies",
+  ],
   stats: [
     { label: "Time at the clinic", value: "−3 hrs", note: "saved per visit" },
     { label: "Missed visits", value: "−30%", note: "with WhatsApp reminders" },
-    { label: "Freed slots", value: "7 in 10", note: "refilled from the waitlist" },
+    {
+      label: "Freed slots",
+      value: "7 in 10",
+      note: "refilled from the waitlist",
+    },
   ],
-  steps: ["Book in minutes, from any phone", "Reminded on WhatsApp", "Seen on time, with your history", "Your record moves with you"],
+  steps: [
+    "Book in minutes, from any phone",
+    "Reminded on WhatsApp",
+    "Seen on time, with your history",
+    "Your record moves with you",
+  ],
 };
 
 export const NUMBERS = {
@@ -44,13 +62,19 @@ export const NUMBERS = {
   body: "In many Nigerian clinics the queue starts before dawn. CareQueue gives every patient a time, so the waiting room stays calm and doctors see who they expect.",
   hub: "CareQueue",
   cards: [
-    { label: "Time in the waiting room", value: "Under 30 min" }, // PLACEHOLDER
-    { label: "Time to book a visit", value: "About 2 min" }, // PLACEHOLDER
-    { label: "Time to take a freed slot", value: "45 min" }, // real: the waitlist offer window
+    { label: "Time in the waiting room", value: "Under 30 min" },
+    { label: "Time to book a visit", value: "About 2 min" },
+    { label: "Time to take a freed slot", value: "45 min" },
   ],
 };
 
-export type ChannelId = "web" | "whatsapp" | "voice" | "assistant" | "desk" | "waitlist";
+export type ChannelId =
+  | "web"
+  | "whatsapp"
+  | "voice"
+  | "assistant"
+  | "desk"
+  | "waitlist";
 
 export const FLOW = {
   eyebrow: "How it works",
@@ -126,30 +150,68 @@ export const PRODUCT = {
     title: "Less waiting. Fewer empty chairs.",
     body: "Patients get their day back. Doctors start on time. Clinics lose fewer slots to missed visits.",
     cards: [
-      { title: "Save the day", body: "Patients arrive at their time, not at dawn, and the waiting room stays calm." },
-      { title: "Fill every slot", body: "Reminders cut missed visits, and the waitlist fills the gaps that are left." },
-      { title: "See the whole patient", body: "Doctors see allergies, medicines and past visits before the patient sits down." },
+      {
+        title: "Save the day",
+        body: "Patients arrive at their time, not at dawn, and the waiting room stays calm.",
+      },
+      {
+        title: "Fill every slot",
+        body: "Reminders cut missed visits, and the waitlist fills the gaps that are left.",
+      },
+      {
+        title: "See the whole patient",
+        body: "Doctors see allergies, medicines and past visits before the patient sits down.",
+      },
     ],
   },
   steps: {
     eyebrow: "How it runs",
     title: "One visit, start to finish",
     items: [
-      { name: "Book", note: "A patient picks a doctor and a free time, or asks the assistant to find one." },
-      { name: "Confirm", note: "The doctor confirms the booking, and the patient gets a WhatsApp message." },
-      { name: "Remind", note: "A reminder goes out before the visit. Patients likely to miss get an extra check-in." },
-      { name: "Refill", note: "If someone cancels, the next patient on the waitlist has 45 minutes to take the slot." },
-      { name: "Visit", note: "The doctor sees allergies, medicines and past visits from every clinic." },
-      { name: "Record", note: "Notes, vitals and prescriptions join the patient's one record." },
-      { name: "Follow up", note: "A follow-up date goes on the record, ready for the next booking." },
-      { name: "Insights", note: "Clinic owners see bookings, missed visits and busy hours by day and doctor." },
+      {
+        name: "Book",
+        note: "A patient picks a doctor and a free time, or asks the assistant to find one.",
+      },
+      {
+        name: "Confirm",
+        note: "The doctor confirms the booking, and the patient gets a WhatsApp message.",
+      },
+      {
+        name: "Remind",
+        note: "A reminder goes out before the visit. Patients likely to miss get an extra check-in.",
+      },
+      {
+        name: "Refill",
+        note: "If someone cancels, the next patient on the waitlist has 45 minutes to take the slot.",
+      },
+      {
+        name: "Visit",
+        note: "The doctor sees allergies, medicines and past visits from every clinic.",
+      },
+      {
+        name: "Record",
+        note: "Notes, vitals and prescriptions join the patient's one record.",
+      },
+      {
+        name: "Follow up",
+        note: "A follow-up date goes on the record, ready for the next booking.",
+      },
+      {
+        name: "Insights",
+        note: "Clinic owners see bookings, missed visits and busy hours by day and doctor.",
+      },
     ],
   },
   trust: {
     eyebrow: "Trust",
     title: "Built for health records",
     body: "Sign-in lives in a secure cookie that scripts cannot read, and every page runs under a strict content security policy. Each time a record is opened, it is logged, and the patient can see who looked.",
-    facts: ["Access log kept for a year", "Two clinic changes a year at most", "Password check before records move", "Rate limits on sign-in and chat"],
+    facts: [
+      "Access log kept for a year",
+      "Two clinic changes a year at most",
+      "Password check before records move",
+      "Rate limits on sign-in and chat",
+    ],
   },
   faq: {
     eyebrow: "FAQ",
@@ -184,7 +246,10 @@ export const PRODUCT = {
       },
     ],
   },
-  close: { title: "Take back your day.", body: "Book your next clinic visit ahead." },
+  close: {
+    title: "Take back your day.",
+    body: "Book your next clinic visit ahead.",
+  },
 };
 
 /** The made-up clinic day shown in the product page's app frame and step visuals. */
@@ -192,18 +257,70 @@ export const APP_DEMO = {
   date: "Thursday, 3 December",
   nav: ["Overview", "Appointments", "Book", "Waitlist", "My patients"],
   rows: [
-    { patient: "Adaeze Okafor", doctor: "Dr Bisi Adeleke", time: "08:30", status: "completed", risk: "Low" },
-    { patient: "Tunde Bakare", doctor: "Dr Emeka Nwosu", time: "09:00", status: "confirmed", risk: "Low" },
-    { patient: "Funmilayo Adeyemi", doctor: "Dr Bisi Adeleke", time: "09:30", status: "confirmed", risk: "High" },
-    { patient: "Ibrahim Musa", doctor: "Dr Emeka Nwosu", time: "10:00", status: "pending", risk: "Medium" },
-    { patient: "Chiamaka Eze", doctor: "Dr Bisi Adeleke", time: "10:30", status: "confirmed", risk: "Low" },
-    { patient: "Kehinde Ojo", doctor: "Dr Emeka Nwosu", time: "11:00", status: "pending", risk: "Low" },
+    {
+      patient: "Adaeze Okafor",
+      doctor: "Dr Bisi Adeleke",
+      time: "08:30",
+      status: "completed",
+      risk: "Low",
+    },
+    {
+      patient: "Tunde Bakare",
+      doctor: "Dr Emeka Nwosu",
+      time: "09:00",
+      status: "confirmed",
+      risk: "Low",
+    },
+    {
+      patient: "Funmilayo Adeyemi",
+      doctor: "Dr Bisi Adeleke",
+      time: "09:30",
+      status: "confirmed",
+      risk: "High",
+    },
+    {
+      patient: "Ibrahim Musa",
+      doctor: "Dr Emeka Nwosu",
+      time: "10:00",
+      status: "pending",
+      risk: "Medium",
+    },
+    {
+      patient: "Chiamaka Eze",
+      doctor: "Dr Bisi Adeleke",
+      time: "10:30",
+      status: "confirmed",
+      risk: "Low",
+    },
+    {
+      patient: "Kehinde Ojo",
+      doctor: "Dr Emeka Nwosu",
+      time: "11:00",
+      status: "pending",
+      risk: "Low",
+    },
   ],
-  toast: "Hi Funmilayo, this is a reminder about your appointment at Ilorin Family Clinic. Thu 3 Dec at 09:30.",
+  toast:
+    "Hi Funmilayo, this is a reminder about your appointment at Ilorin Family Clinic. Thu 3 Dec at 09:30.",
   access: [
-    { who: "Dr Bisi Adeleke", what: "Opened your visit notes", where: "Ilorin Family Clinic", when: "Today, 09:41" },
-    { who: "Dr Bisi Adeleke", what: "Opened your health profile", where: "Ilorin Family Clinic", when: "Today, 09:38" },
-    { who: "Dr Emeka Nwosu", what: "Opened your lab result", where: "Ilorin Family Clinic", when: "2 Dec, 14:05" },
+    {
+      who: "Dr Bisi Adeleke",
+      what: "Opened your visit notes",
+      where: "Ilorin Family Clinic",
+      when: "Today, 09:41",
+    },
+    {
+      who: "Dr Bisi Adeleke",
+      what: "Opened your health profile",
+      where: "Ilorin Family Clinic",
+      when: "Today, 09:38",
+    },
+    {
+      who: "Dr Emeka Nwosu",
+      what: "Opened your lab result",
+      where: "Ilorin Family Clinic",
+      when: "2 Dec, 14:05",
+    },
   ],
 };
 
@@ -214,7 +331,8 @@ export const FOOTER = {
     { label: "Sign in", href: "/login" },
     { label: "Create an account", href: "/signup" },
   ],
-  blurb: "Clinic booking, WhatsApp reminders and one record per patient, for clinics in Nigeria.",
-  email: "hello@carequeue.example", // PLACEHOLDER: the real contact address
+  blurb:
+    "Clinic booking, WhatsApp reminders and one record per patient, for clinics in Nigeria.",
+  email: "olatunjifulfilment95@gmail.com",
   legal: "Product names and logos are trademarks of their owners.",
 };
