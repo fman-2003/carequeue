@@ -3,6 +3,7 @@ import MedicalProfile from "@/lib/models/MedicalProfile";
 import VisitRecord from "@/lib/models/VisitRecord";
 import MedicalDocument from "@/lib/models/MedicalDocument";
 import Appointment from "@/lib/models/Appointment";
+import RecordAccessLog from "@/lib/models/RecordAccessLog";
 import { AppError } from "@/lib/security/errors";
 import {
   MedicalProfileInput,
@@ -25,27 +26,31 @@ export async function getMedicalProfile(patientId: string) {
 
 export async function upsertMedicalProfile(
   patientId: string,
-  clinicId: string,
   data: MedicalProfileInput,
 ) {
   await connectDB();
 
   return await MedicalProfile.findOneAndUpdate(
     { patientId },
-    // patientId and clinicId are set from the server's own values on
-    // insert; `data` has already been through the schema, so it cannot
-    // carry either field.
-    { $set: { ...data, clinicId }, $setOnInsert: { patientId } },
-    { new: true, upsert: true, setDefaultsOnInsert: true },
+    // patientId is set from the server's own value on insert; `data` has
+    // already been through the schema, so it cannot carry it. The profile
+    // has no clinic: it belongs to the patient and follows them.
+    { $set: data, $setOnInsert: { patientId } },
+    { returnDocument: "after", upsert: true, setDefaultsOnInsert: true },
   );
 }
 
 // VISIT RECORDS
-export async function getVisitRecords(patientId: string) {
+export async function getVisitRecords(patientId: string, { withNotes = true } = {}) {
   await connectDB();
 
-  return await VisitRecord.find({ patientId })
+  // Every clinic's records, newest first: the record follows the patient.
+  // The patient's own view leaves out the doctor's working notes.
+  const query = VisitRecord.find({ patientId });
+  if (!withNotes) query.select("-clinicalNotes");
+  return await query
     .populate("doctorId", "name")
+    .populate("clinicId", "name")
     .populate("appointmentId", "date timeSlot")
     .sort({ createdAt: -1 })
     .lean();
@@ -130,7 +135,7 @@ export async function updateVisitRecord(
           : {}),
       },
     },
-    { new: true, runValidators: true },
+    { returnDocument: "after", runValidators: true },
   );
 
   if (!record) {
@@ -146,5 +151,21 @@ export async function getMedicalDocuments(patientId: string) {
   return await MedicalDocument.find({ patientId })
     .populate("uploadedBy", "name role")
     .sort({ createdAt: -1 })
+    .lean();
+}
+
+/**
+ * "Who viewed my records": the doctors who opened this patient's records,
+ * newest first. Repeat views within 15 minutes are one row (see
+ * logRecordAccess). Rows are deleted after a year.
+ */
+export async function getRecordAccessLog(patientId: string) {
+  await connectDB();
+  return RecordAccessLog.find({ patientId, viewerRole: "doctor" })
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .populate("viewerId", "name")
+    .populate("clinicId", "name")
+    .select("viewerId clinicId resource createdAt")
     .lean();
 }

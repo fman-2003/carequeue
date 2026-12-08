@@ -35,7 +35,7 @@ function withDeliveryUrl<T extends StoredDocument>(doc: T) {
 }
 
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -49,6 +49,7 @@ export async function GET(req: NextRequest) {
   const access = await resolvePatientAccess(
     payload,
     searchParams.get("patientId"),
+    "documents",
   );
   if (access.error) return access.error;
 
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const limited = enforceRateLimit(

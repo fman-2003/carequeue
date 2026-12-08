@@ -9,12 +9,6 @@ export function minutesToTime(minutes: number): string {
   return `${h}:${m}`;
 }
 
-export function isWorkingDay(date: string, workingDays: number[]): boolean {
-  const [year, month, day] = date.split("-").map(Number);
-  const localDate = new Date(year, month - 1, day);
-  return workingDays.includes(localDate.getDay());
-}
-
 /**
  * Verifies Twilio's request signature.
  *

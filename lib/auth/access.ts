@@ -2,31 +2,22 @@ import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
 import Appointment from "@/lib/models/Appointment";
+import RecordAccessLog, { type AccessResource } from "@/lib/models/RecordAccessLog";
 import { TokenPayload } from "@/lib/auth/jwt";
 import { isValidObjectId } from "@/lib/auth/middleware";
 
 /**
- * Authorization for patient data.
- *
- * The EHR routes previously derived the target patient like this:
- *
- *   const patientId = role === "patient" ? userId : searchParams.get("patientId")
- *
- * which means *any* signed-in account that is not a patient could name
- * any patient id in the query string and read that person's medical
- * profile, visit history, and uploaded documents — across clinics, with
- * no relationship to the patient required. These helpers replace that
- * pattern: the caller states which patient it wants, and access is proven
- * before a record is read.
- *
- * The model applied is minimum necessary access:
- *   - a patient reaches their own records and nothing else;
- *   - a doctor reaches patients registered at the doctor's own clinic;
- *   - admins and receptionists run scheduling and administration, so they
- *     do not read clinical content at all.
+ * Who can see which patient data. Minimum necessary access:
+ *   - a patient reaches their own records, and nothing else;
+ *   - a doctor reaches a patient only while that patient's CURRENT clinic
+ *     is the doctor's clinic. Then the doctor sees the patient's whole
+ *     history, from every clinic, because records follow the patient;
+ *   - an admin runs scheduling and sees no clinical content at all;
+ *   - after a patient moves clinic, the old clinic keeps its appointment
+ *     rows (with the name masked) but loses all record access.
+ * The clinic is always checked live in the database, never trusted from
+ * the request.
  */
-
-const CLINICAL_ROLES = ["doctor"];
 
 type AccessResult =
   | { patientId: string; error: null }
@@ -37,19 +28,41 @@ const deny = (message: string, status: number): AccessResult => ({
   error: NextResponse.json({ error: message }, { status }),
 });
 
+/** True while the patient is registered at this clinic right now. */
+export async function isPatientAtClinic(patientId: unknown, clinicId: string | undefined) {
+  if (!clinicId || !isValidObjectId(patientId)) return false;
+  await connectDB();
+  return Boolean(await User.exists({ _id: patientId, role: "patient", clinicId }));
+}
+
 /**
- * Resolves and authorizes the patient whose records are being requested.
- *
- * `requested` is whatever the caller supplied (query param, route
- * segment, or body field) and is treated as untrusted.
+ * Notes that a doctor opened a patient's records. Patients see this as
+ * "Who viewed my records". Repeat views of the same part within 15
+ * minutes count once, so paging through a chart is one entry.
+ * Never blocks or fails the request it belongs to.
+ */
+export function logRecordAccess(payload: TokenPayload, patientId: string, resource: AccessResource) {
+  if (payload.role !== "doctor") return;
+  const since = new Date(Date.now() - 15 * 60 * 1000);
+  RecordAccessLog.updateOne(
+    { viewerId: payload.userId, patientId, resource, createdAt: { $gte: since } },
+    { $setOnInsert: { viewerRole: "doctor", clinicId: payload.clinicId ?? null } },
+    { upsert: true },
+  ).catch((err) => console.error("[access-log] write failed", err));
+}
+
+/**
+ * Resolves and authorizes the patient whose clinical records are asked
+ * for. `requested` comes from the request and is untrusted.
  */
 export async function resolvePatientAccess(
   payload: TokenPayload,
   requested: unknown,
+  resource?: AccessResource,
 ): Promise<AccessResult> {
   if (payload.role === "patient") {
-    // A patient may only ever address their own record. Supplying someone
-    // else's id is refused rather than silently ignored.
+    // A patient may only name their own record. Someone else's id is
+    // refused, not silently swapped.
     if (requested !== undefined && requested !== null && requested !== "") {
       if (!isValidObjectId(requested) || requested !== payload.userId) {
         return deny("You can only access your own records", 403);
@@ -58,7 +71,7 @@ export async function resolvePatientAccess(
     return { patientId: payload.userId, error: null };
   }
 
-  if (!CLINICAL_ROLES.includes(payload.role)) {
+  if (payload.role !== "doctor") {
     return deny("You do not have permission to access patient records", 403);
   }
 
@@ -70,65 +83,55 @@ export async function resolvePatientAccess(
     return deny("No clinic is associated with your account", 403);
   }
 
-  await connectDB();
-
-  /**
-   * The clinic match is the actual authorization check: it proves the
-   * patient is registered at the requesting doctor's clinic. Note that
-   * `clinicId` is read from the verified token, never from the request.
-   */
-  const patient = await User.exists({
-    _id: requested,
-    role: "patient",
-    clinicId: payload.clinicId,
-  });
-
-  if (!patient) {
-    // Same response for "no such patient" and "not your patient", so the
-    // endpoint cannot be used to test whether an id exists.
+  // One response for "no such patient" and "not your patient", so the
+  // endpoint cannot be used to test whether an id exists.
+  if (!(await isPatientAtClinic(requested, payload.clinicId))) {
     return deny("Patient not found or not in your clinic", 404);
   }
 
+  if (resource) logRecordAccess(payload, requested, resource);
   return { patientId: requested, error: null };
 }
 
+type AppointmentDoc = {
+  _id: unknown;
+  patientId: unknown;
+  doctorId: unknown;
+  clinicId: unknown;
+  status: string;
+};
+
 /**
- * Authorizes access to a single appointment.
+ * Authorizes access to one appointment: its patient, its doctor, or the
+ * admin of the clinic that owns it.
  *
- * Returns the appointment only when the caller is a participant (the
- * patient or the assigned doctor) or staff at the clinic that owns it.
+ * `clinical: true` is for reads of the visit record behind it. Then a
+ * doctor also needs the patient to still be at the doctor's clinic, and
+ * admins are refused.
  */
 export async function authorizeAppointment(
   payload: TokenPayload,
   appointmentId: unknown,
+  options: { clinical?: boolean } = {},
 ) {
   if (!isValidObjectId(appointmentId)) {
     return {
       appointment: null,
-      error: NextResponse.json(
-        { error: "A valid appointment id is required" },
-        { status: 400 },
-      ),
+      error: NextResponse.json({ error: "A valid appointment id is required" }, { status: 400 }),
     };
   }
 
   await connectDB();
 
-  const appointment = await Appointment.findById(appointmentId).lean<{
-    _id: unknown;
-    patientId: unknown;
-    doctorId: unknown;
-    clinicId: unknown;
-  }>();
+  const appointment = await Appointment.findById(appointmentId)
+    .select("patientId doctorId clinicId status")
+    .lean<AppointmentDoc>();
 
+  // One 404 for "does not exist" and "not yours" alike: a 403 would
+  // confirm that the id is real.
   const denied = {
     appointment: null,
-    // One 404 for "does not exist" and "not yours" alike — a 403 here
-    // would confirm that an appointment id is real.
-    error: NextResponse.json(
-      { error: "Appointment not found" },
-      { status: 404 },
-    ),
+    error: NextResponse.json({ error: "Appointment not found" }, { status: 404 }),
   };
 
   if (!appointment) return denied;
@@ -137,14 +140,34 @@ export async function authorizeAppointment(
   const doctorId = String(appointment.doctorId);
   const clinicId = String(appointment.clinicId);
 
-  const allowed =
+  let allowed =
     (payload.role === "patient" && patientId === payload.userId) ||
-    (payload.role === "doctor" && doctorId === payload.userId) ||
-    ((payload.role === "receptionist" || payload.role === "admin") &&
-      Boolean(payload.clinicId) &&
-      clinicId === payload.clinicId);
+    (payload.role === "doctor" && doctorId === payload.userId && clinicId === payload.clinicId) ||
+    (payload.role === "admin" && !options.clinical && Boolean(payload.clinicId) && clinicId === payload.clinicId);
+
+  if (allowed && options.clinical && payload.role === "doctor") {
+    allowed = await isPatientAtClinic(patientId, payload.clinicId);
+    if (allowed) logRecordAccess(payload, patientId, "visits");
+  }
 
   if (!allowed) return denied;
 
   return { appointment, error: null };
+}
+
+/**
+ * After a patient moves clinic, the old clinic keeps its appointment rows
+ * (so its numbers stay right) but no longer sees who the patient is.
+ * `patient` must include its current clinicId; it is removed here.
+ */
+export function visiblePatient<P extends { clinicId?: unknown }>(
+  patient: P | null,
+  viewer: { role: string; clinicId?: string },
+) {
+  if (!patient) return patient;
+  const { clinicId, ...rest } = patient;
+  if (viewer.role !== "patient" && String(clinicId) !== viewer.clinicId) {
+    return { _id: null, name: "Transferred patient", transferred: true as const };
+  }
+  return rest;
 }

@@ -1,8 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { connectDB } from "@/lib/db";
-import Waitlist from "@/lib/models/Waitlist";
-import Appointment from "@/lib/models/Appointment";
-import { triggerWaitlist } from "@/lib/services/waitlist.service";
+import { cleanUpWaitlist } from "@/lib/services/waitlist.service";
 import { safeCompare } from "@/lib/security/secrets";
 import { handleRouteError } from "@/lib/security/errors";
 
@@ -30,60 +27,11 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    await connectDB();
-
-    const now = new Date();
-
-    /**
-     * CLEANUP 1 — Expire notified entries past their 45 min window
-     * Find all notified entries where expiresAt has passed
-     */
-    const expiredEntries = await Waitlist.find({
-      status: "notified",
-      expiresAt: { $lte: now },
-    });
-
-    for (const entry of expiredEntries) {
-      await Waitlist.findByIdAndUpdate(entry._id, { status: "expired" });
-
-      // trigger next person in line
-      if (entry.doctorId && entry.offeredDate && entry.offeredTimeSlot) {
-        await triggerWaitlist(
-          entry.clinicId.toString(),
-          entry.doctorId.toString(),
-          entry.offeredDate,
-          entry.offeredTimeSlot,
-        );
-      }
-    }
-
-    /**
-     * CLEANUP 2 — Remove waitlist entries where
-     * the linked appointment date has already passed.
-     * Patient didn't get an earlier slot in time.
-     */
-    const passedAppointments = await Appointment.find({
-      date: { $lte: now },
-      status: { $in: ["confirmed", "completed", "no-show"] },
-    })
-      .select("_id")
-      .lean();
-
-    const passedIds = passedAppointments.map((a) => a._id);
-
-    await Waitlist.updateMany(
-      {
-        appointmentId: { $in: passedIds },
-        status: { $in: ["waiting", "notified"] },
-      },
-      { status: "removed" },
-    );
-
-    console.log(
-      `[cron/cleanup-waitlist] ran at ${now.toISOString()} — expired ${expiredEntries.length} entries`,
-    );
-
-    return NextResponse.json({ message: "Cleanup complete" });
+    // Expires offers past their 45 minutes (passing the slot on), and drops
+    // entries whose own booking day has come. See waitlist.service.
+    const result = await cleanUpWaitlist();
+    console.log(`[cron/cleanup-waitlist] expired ${result.expired}, removed ${result.removed}`);
+    return NextResponse.json({ message: "Cleanup complete", ...result });
   } catch (err) {
     return handleRouteError("cron/cleanup-waitlist", err);
   }

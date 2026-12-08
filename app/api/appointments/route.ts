@@ -5,61 +5,45 @@ import {
   requireRole,
   requireClinic,
 } from "@/lib/auth/middleware";
-import { createAppointmentSchema } from "@/lib/validations/appointment.schema";
 import {
-  getAppointments,
+  createAppointmentSchema,
+  listAppointmentsSchema,
+} from "@/lib/validations/appointment.schema";
+import {
+  listAppointments,
   createAppointment,
 } from "@/lib/services/appointment.service";
-import VisitRecord from "@/lib/models/VisitRecord";
 import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { handleServiceError, readJson } from "@/lib/security/errors";
 
+/**
+ * GET /api/appointments?page=1&limit=15&status=pending&scope=upcoming&q=ade
+ * Returns one page: { items, page, limit, total, totalPages }.
+ */
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
-  const { role, userId } = payload;
+  // Staff lists are clinic-scoped. Patients see their own bookings at
+  // every clinic, so they may have no current clinic.
+  if (payload.role !== "patient") {
+    const { error: clinicError } = requireClinic(payload);
+    if (clinicError) return clinicError;
+  }
 
-  /**
-   * Every branch of getAppointments filters on clinicId. Mongoose drops
-   * `undefined` keys from a filter, so a session with no clinic would
-   * have produced `Appointment.find({})` — the whole appointment book of
-   * every clinic on the platform. requireClinic makes that impossible.
-   */
-  const { clinicId, error: clinicError } = requireClinic(payload);
-  if (clinicError) return clinicError;
+  const parsed = listAppointmentsSchema.safeParse(
+    Object.fromEntries(req.nextUrl.searchParams),
+  );
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues.map((issue) => issue.message).join(", ") },
+      { status: 400 },
+    );
+  }
 
   try {
-    const appointments = await getAppointments(clinicId, userId, role);
-
-    if (role === "doctor") {
-      const appointmentIds = appointments.map((a) => a._id);
-
-      const visitRecords = await VisitRecord.find({
-        appointmentId: { $in: appointmentIds },
-        doctorId: userId,
-      })
-        .select("appointmentId")
-        .lean<{ appointmentId: unknown }[]>();
-
-      const visitRecordSet = new Set(
-        visitRecords.map((v) => String(v.appointmentId)),
-      );
-
-      /**
-       * Attach hasVisitRecord to each appointment.
-       * This tells the frontend which button to show —
-       * "Add Notes" or "View Notes"
-       */
-      const enriched = appointments.map((a) => ({
-        ...a,
-        hasVisitRecord: visitRecordSet.has(String(a._id)),
-      }));
-
-      return NextResponse.json({ appointments: enriched });
-    }
-
-    return NextResponse.json({ appointments });
+    const result = await listAppointments(payload, parsed.data);
+    return NextResponse.json(result);
   } catch (err) {
     return handleServiceError("appointments GET", err, 500);
   }
@@ -69,14 +53,10 @@ export async function POST(req: NextRequest) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
-  const roleError = requireRole(payload.role, [
-    "doctor",
-    "receptionist",
-    "patient",
-  ]);
+  const roleError = requireRole(payload.role, ["doctor", "patient"]);
   if (roleError) return roleError;
 
   const limited = enforceRateLimit(
@@ -89,7 +69,6 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await readJson(req);
-    // console.log("Appontment details:", body)
     const parsed = createAppointmentSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(

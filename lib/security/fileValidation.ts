@@ -1,4 +1,5 @@
 import { AppError } from "@/lib/security/errors";
+import { AVATAR_MAX_BYTES, DOCUMENT_MAX_BYTES } from "@/lib/constants";
 
 /**
  * Upload validation.
@@ -35,8 +36,8 @@ const DOCUMENT_KINDS: Record<string, FileKind> = {
   },
 };
 
-export const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
-export const DOCUMENT_MAX_BYTES = 15 * 1024 * 1024;
+// The limits live in lib/constants so upload forms show the same numbers.
+export { AVATAR_MAX_BYTES, DOCUMENT_MAX_BYTES };
 
 /** Reads the leading bytes and reports what the file actually is. */
 function sniff(buffer: Buffer): string | null {

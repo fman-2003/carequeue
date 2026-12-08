@@ -1,4 +1,3 @@
-/* eslint-disable react-hooks/set-state-in-effect */
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -48,6 +47,9 @@ export function useTextToSpeech() {
   const runIdRef = useRef(0);
   /** Some browsers stop speaking if the utterance objects are garbage collected. */
   const utterancesRef = useRef<SpeechSynthesisUtterance[]>([]);
+  /** Yoruba audio from the server, and the request fetching it. */
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioFetchRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -69,9 +71,13 @@ export function useTextToSpeech() {
 
     return () => {
       mountedRef.current = false;
+      // A counter, not a DOM node: bumping it makes late speech events ignore themselves.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       runIdRef.current++;
       utterancesRef.current = [];
       if (supportedRef.current) window.speechSynthesis.cancel();
+      audioFetchRef.current?.abort();
+      audioRef.current?.pause();
     };
   }, []);
 
@@ -80,8 +86,64 @@ export function useTextToSpeech() {
     runIdRef.current++;
     utterancesRef.current = [];
     if (supportedRef.current) window.speechSynthesis.cancel();
+    audioFetchRef.current?.abort();
+    audioRef.current?.pause();
     if (mountedRef.current) setSpeaking(false);
   }, []);
+
+  /** Plays an mp3 (object URL) and keeps `speaking` in step with it. */
+  const play = useCallback(async (url: string, runId: number) => {
+    const audio = (audioRef.current ??= new Audio());
+    audio.src = url;
+    audio.onended = audio.onerror = () => {
+      if (runIdRef.current === runId && mountedRef.current) setSpeaking(false);
+    };
+    await audio.play();
+  }, []);
+
+  /** Plays Yoruba audio fetched earlier, so a replay costs nothing. */
+  const playAudio = useCallback(
+    async (url: string) => {
+      cancel();
+      const runId = runIdRef.current;
+      setSpeaking(true);
+      try {
+        await play(url, runId);
+      } catch {
+        if (runIdRef.current === runId && mountedRef.current) setSpeaking(false);
+      }
+    },
+    [cancel, play],
+  );
+
+  /**
+   * Yoruba: browsers have no Yoruba voice, so the server reads the latest
+   * chat reply with Spitch and sends back an mp3. Runs when the speaker is
+   * on, or with `force` (a replay tap). Returns the audio as an object URL
+   * for the caller to keep and replay; the caller revokes it.
+   */
+  const speakLastReply = useCallback(
+    async (force = false): Promise<string | null> => {
+      if (!enabledRef.current && !force) return null;
+      cancel();
+      const runId = runIdRef.current;
+      const controller = new AbortController();
+      audioFetchRef.current = controller;
+      setSpeaking(true);
+      try {
+        const res = await fetch("/api/voice/speak", { method: "POST", signal: controller.signal });
+        if (!res.ok) throw new Error(`speak ${res.status}`);
+        const url = URL.createObjectURL(await res.blob());
+        if (runIdRef.current === runId) await play(url, runId);
+        return url;
+      } catch {
+        // Voice is extra: the reply is already on screen.
+        if (runIdRef.current === runId && mountedRef.current) setSpeaking(false);
+        return null;
+      }
+    },
+    [cancel, play],
+  );
 
   /**
    * Safari on iPhone only allows speech that was started by a tap. Playing
@@ -95,9 +157,9 @@ export function useTextToSpeech() {
     window.speechSynthesis.speak(silent);
   }, []);
 
-  /** Speaks the text, but only when the speaker button is on. */
-  const speak = useCallback((text: string) => {
-    if (!supportedRef.current || !enabledRef.current) return;
+  /** Speaks the text when the speaker button is on, or always with `force` (a replay tap). */
+  const speak = useCallback((text: string, force = false) => {
+    if (!supportedRef.current || (!enabledRef.current && !force)) return;
 
     const synth = window.speechSynthesis;
     synth.cancel();
@@ -161,5 +223,5 @@ export function useTextToSpeech() {
     else cancel();
   }, [unlock, cancel]);
 
-  return { supported, enabled, speaking, toggle, speak, cancel, unlock };
+  return { supported, enabled, speaking, toggle, speak, speakLastReply, playAudio, cancel, unlock };
 }

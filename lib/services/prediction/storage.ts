@@ -1,6 +1,8 @@
 import * as tf from "@tensorflow/tfjs";
 import { connectDB } from "@/lib/db";
-import PredictionModel from "@/lib/models/PredictionModel";
+import PredictionModel, { NO_SHOW_MODEL } from "@/lib/models/PredictionModel";
+
+export { NO_SHOW_MODEL };
 
 /**
  * A TensorFlow.js IOHandler backed by MongoDB.
@@ -10,8 +12,6 @@ import PredictionModel from "@/lib/models/PredictionModel";
  * with no special-casing at the call site.
  */
 
-/** There is one no-show model for the whole platform. */
-export const NO_SHOW_MODEL = "no-show";
 
 export interface ModelMetadata {
   version: number;
@@ -43,9 +43,15 @@ type StoredModelDoc = {
  * `buffer.buffer` straight to tf.js would expose neighbouring memory and
  * produce garbage weights. Copy out just this Buffer's bytes.
  */
-function toArrayBuffer(buffer: Buffer): ArrayBuffer {
-  const copy = new ArrayBuffer(buffer.byteLength);
-  new Uint8Array(copy).set(buffer);
+function toArrayBuffer(data: Buffer | { buffer: Uint8Array; position: number }): ArrayBuffer {
+  // A `.lean()` read returns the BSON Binary wrapper, not a Buffer. Its
+  // bytes are in `.buffer`, and `.position` is how many are used.
+  // Treating the wrapper as a Buffer gave 0 bytes, so a fresh process
+  // could never load the stored model.
+  // ArrayBuffer.isView, not instanceof: it also works across JS realms (tests).
+  const bytes = ArrayBuffer.isView(data) ? data : data.buffer.subarray(0, data.position);
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
   return copy;
 }
 
@@ -83,7 +89,7 @@ export function mongoSaveHandler(
             metrics: meta.metrics,
           },
         },
-        { upsert: true, new: true, setDefaultsOnInsert: true },
+        { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
       );
 
       return {

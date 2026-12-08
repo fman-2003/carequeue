@@ -2,7 +2,6 @@ import mongoose, { Schema, Document } from "mongoose";
 
 export interface IMedicalProfile extends Document {
   patientId: mongoose.Types.ObjectId;
-  clinicId: mongoose.Types.ObjectId;
   bloodGroup?: "A+" | "A-" | "B+" | "B-" | "AB+" | "AB-" | "O+" | "O-";
   genotype?: "AA" | "AS" | "SS" | "AC" | "SC";
   dateOfBirth?: Date;
@@ -37,11 +36,8 @@ const MedicalProfileSchema = new Schema<IMedicalProfile>(
       required: true,
       unique: true,
     },
-    clinicId: {
-      type: Schema.Types.ObjectId,
-      ref: "Clinic",
-      required: true,
-    },
+    // No clinicId: the profile belongs to the patient and follows them
+    // from clinic to clinic.
     bloodGroup: {
       type: String,
       enum: ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"],
@@ -82,7 +78,6 @@ const MedicalProfileSchema = new Schema<IMedicalProfile>(
   { timestamps: true },
 );
 
-MedicalProfileSchema.index({ patientId: 1 });
 
 export default mongoose.models.MedicalProfile ||
   mongoose.model<IMedicalProfile>("MedicalProfile", MedicalProfileSchema);

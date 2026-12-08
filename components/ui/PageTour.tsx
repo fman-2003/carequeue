@@ -1,113 +1,104 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
 "use client";
 
-import { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useEffect, useId, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
-interface TourStep {
-  title: string;
-  content: string;
-}
+type TourStep = { title: string; content: string };
 
-interface Props {
-  tourId: string;
-  steps: TourStep[];
-  role?: string; // optional — only show tour for specific role
-}
-
-export default function PageTour({ tourId, steps, role }: Props) {
+/**
+ * A short first-visit guide in the corner of a page. Once skipped or
+ * finished it is remembered in localStorage and not shown again.
+ */
+export default function PageTour({ tourId, steps }: { tourId: string; steps: TourStep[] }) {
   const [visible, setVisible] = useState(false);
-  const [currentStep, setCurrentStep] = useState(0);
+  const [current, setCurrent] = useState(0);
+  const titleId = useId();
+  const key = `tour_${tourId}`;
 
   useEffect(() => {
-    /**
-     * Check localStorage to see if this tour has been seen.
-     * If not, show it after a short delay so the page
-     * has time to render first.
-     */
-    const seen = localStorage.getItem(`tour_${tourId}`);
-    if (!seen) {
-      const timer = setTimeout(() => setVisible(true), 800);
-      return () => clearTimeout(timer);
+    // localStorage can throw when storage is blocked; then the tour just stays hidden.
+    try {
+      if (localStorage.getItem(key)) return;
+    } catch {
+      return;
     }
-  }, [tourId]);
+    // Wait a moment so the page renders first.
+    const timer = setTimeout(() => setVisible(true), 800);
+    return () => clearTimeout(timer);
+  }, [key]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
 
   function dismiss() {
-    localStorage.setItem(`tour_${tourId}`, "seen");
+    try {
+      localStorage.setItem(key, "seen");
+    } catch {
+      // Storage blocked: the tour shows again next visit, which is harmless.
+    }
     setVisible(false);
   }
 
-  function next() {
-    if (currentStep < steps.length - 1) {
-      setCurrentStep((s) => s + 1);
-    } else {
-      dismiss();
-    }
-  }
-
-  if (!visible) return null;
-
-  const step = steps[currentStep];
+  const step = steps[current];
+  const last = current >= steps.length - 1;
 
   return (
     <AnimatePresence>
-      {visible && (
+      {visible && step && (
         <>
           <motion.div
+            key="tour-backdrop"
+            aria-hidden="true"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-neutral-900/30 backdrop-blur-[2px] z-40"
+            className="fixed inset-0 z-40 bg-foreground/25 backdrop-blur-[2px]"
             onClick={dismiss}
           />
           <motion.div
+            key="tour-card"
+            role="dialog"
+            aria-labelledby={titleId}
             initial={{ opacity: 0, y: 20, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.96 }}
             transition={{ type: "spring", stiffness: 300, damping: 25 }}
-            className="fixed bottom-8 right-8 z-50 w-80 card p-5 shadow-strong bg-primary-500 text-white"
+            className="fixed right-4 bottom-4 left-4 z-50 rounded-2xl border border-border bg-card p-5 shadow-strong sm:right-8 sm:bottom-8 sm:left-auto sm:w-80"
           >
-            <div className="flex gap-1.5 mb-4">
+            <div className="mb-4 flex gap-1.5" aria-hidden="true">
               {steps.map((_, i) => (
-                <div
+                <span
                   key={i}
-                  className={`h-1 rounded-full transition-all duration-300 ${
-                    i === currentStep
-                      ? "bg-primary flex-1"
-                      : i < currentStep
-                        ? "bg-primary/40 w-4"
-                        : "bg-neutral-200 w-4"
-                  }`}
+                  className={cn(
+                    "h-1 rounded-full transition-all duration-300",
+                    i === current ? "flex-1 bg-primary" : i < current ? "w-4 bg-primary/40" : "w-4 bg-muted",
+                  )}
                 />
               ))}
-            </div>      
-            <div className="mb-5">
-              <h3 className="font-semibold text-white mb-1.5">
-                {step.title}
-              </h3>
-              <p className="text-sm text-neutral-100 leading-relaxed">
-                {step.content}
-              </p>
             </div>
+            <h3 id={titleId} className="mb-1.5 font-heading text-lg">
+              {step.title}
+            </h3>
+            <p className="text-sm leading-relaxed text-muted-foreground">{step.content}</p>
 
-            {/* Actions */}
-            <div className="flex items-center justify-between">
-              <button
-                onClick={dismiss}
-                className="text-xs text-neutral-200 hover:text-neutral-100 transition-colors"
-              >
+            <div className="mt-5 flex items-center justify-between">
+              <button type="button" onClick={dismiss} className="text-xs text-muted-foreground transition-colors hover:text-foreground">
                 Skip tour
               </button>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-neutral-400">
-                  {currentStep + 1} of {steps.length}
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-muted-foreground">
+                  {current + 1} of {steps.length}
                 </span>
-                <button
-                  onClick={next}
-                  className="btn-primary text-xs py-1.5 px-4"
-                >
-                  {currentStep < steps.length - 1 ? "Next →" : "Got it!"}
-                </button>
+                <Button size="sm" onClick={() => (last ? dismiss() : setCurrent((s) => s + 1))}>
+                  {last ? "Got it" : "Next"}
+                </Button>
               </div>
             </div>
           </motion.div>

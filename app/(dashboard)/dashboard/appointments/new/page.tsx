@@ -1,345 +1,257 @@
-/* eslint-disable react-hooks/rules-of-hooks */
-/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import ArrowBackOutlinedIcon from "@mui/icons-material/ArrowBackOutlined";
+import { useState } from "react";
 import Link from "next/link";
-import { getSessionField } from "@/lib/auth/getSession";
+import { useRouter } from "next/navigation";
+import useSWR from "swr";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { toast } from "sonner";
+import { useSession } from "@/components/layout/SessionProvider";
 import ClinicGuard from "@/components/ClinicGuard";
-import PageWrapper from "@/components/layout/PageWrapper";
+import { DataCard, EmptyNote } from "@/components/dashboard/DataCard";
+import { DayStrip, SlotGrid, type DaySummary, type SlotOption } from "@/components/booking/pickers";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
+import { addDays, formatDay, lagosToday } from "@/lib/utils/time";
 
-// Reads the cached session hint that the dashboard layout refreshes
-// from the server. UI convenience only: every API route re-derives
-// role, clinic, and identity from the signed session cookie.
-function getFromToken(field: string): string {
-  return getSessionField(field);
+/*
+ * Booking, in the order a person thinks about it: who, which day, what
+ * time. The day strip shows how many times are still free, so closed and
+ * full days are visible before anyone taps them. The summary card holds
+ * the button and stays in view on wide screens.
+ */
+
+type Person = { _id: string; name: string };
+type UsersResponse = { doctors?: Person[]; patients?: Person[] };
+type MeResponse = { user?: { preferredDoctorId?: Person | null } };
+type CalendarResponse = { days: DaySummary[]; lastBookable: string };
+
+const WINDOW = 14;
+const REASON_MAX = 500;
+
+export default function BookPage() {
+  const { role, clinicId } = useSession();
+  return (
+    <ClinicGuard hasClinic={!!clinicId} role={role}>
+      {role === "admin" ? <EmptyNote>Admins don&apos;t book visits. Doctors and patients do.</EmptyNote> : <BookingForm />}
+    </ClinicGuard>
+  );
 }
 
-export default function NewAppointmentPage() {
+function BookingForm() {
   const router = useRouter();
-  const role = getFromToken("role");
-  const userId = getFromToken("userId");
-  const clinicId = getFromToken("clinicId");
+  const { role, id: userId, clinicId } = useSession();
+  const isDoctor = role === "doctor";
 
-  const [patients, setPatients] = useState<any[]>([]);
-  const [doctors, setDoctors] = useState<any[]>([]);
-  const [slots, setSlots] = useState<any[]>([]);
-  const [preferredDoctorId, setPreferredDoctorId] = useState<string>("");
-  const [preferredDoctorName, setPreferredDoctorName] = useState<string>("");
-  const [fetchingSlots, setFetchingSlots] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const people = useSWR<UsersResponse>("/api/users", fetcher);
+  // A patient with a preferred doctor books with that doctor (changed in Settings).
+  const me = useSWR<MeResponse>(isDoctor ? null : "/api/users/me", fetcher);
+  const preferred = me.data?.user?.preferredDoctorId ?? null;
+
+  const [doctorPick, setDoctorPick] = useState("");
+  const [patientId, setPatientId] = useState("");
+  const [from, setFrom] = useState(() => lagosToday());
+  const [date, setDate] = useState("");
+  const [timeSlot, setTimeSlot] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const [form, setForm] = useState({
-    patientId: "",
-    doctorId: "",
-    date: "",
-    timeSlot: "",
-    reason: "",
-    clinicId: clinicId || "",
-  });
+  const doctorId = isDoctor ? userId : (preferred?._id ?? doctorPick);
+  const doctors = people.data?.doctors ?? [];
+  const patients = people.data?.patients ?? [];
+  const doctorName = isDoctor ? "You" : (preferred?.name ?? doctors.find((d) => d._id === doctorId)?.name);
+  const patientName = isDoctor ? patients.find((p) => p._id === patientId)?.name : "You";
 
-  if (role === "patient" && !clinicId) {
-    return (
-      <PageWrapper>
-        <div className="flex flex-col items-center justify-center h-64 gap-4">
-          <p className="text-gray-500 text-sm text-center max-w-sm">
-            You need to set a clinic in settings before booking an appointment.
-          </p>
-          <Link
-            href="/dashboard/settings"
-            className="text-sm bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 transition"
-          >
-            Go to Settings →
-          </Link>
-        </div>
-      </PageWrapper>
-    );
+  const slotsUrl = `/api/clinics/${clinicId}/slots?doctorId=${doctorId}`;
+  const calendar = useSWR<CalendarResponse>(doctorId ? `${slotsUrl}&from=${from}&days=${WINDOW}` : null, fetcher, {
+    keepPreviousData: true,
+  });
+  const day = useSWR<{ slots: SlotOption[] }>(doctorId && date ? `${slotsUrl}&date=${date}` : null, fetcher);
+
+  const today = lagosToday();
+  const canGoBack = from > today;
+  const canGoOn = !!calendar.data && addDays(from, WINDOW) <= calendar.data.lastBookable;
+  const ready = !!doctorId && !!date && !!timeSlot && (!isDoctor || !!patientId);
+
+  function chooseDoctor(id: string) {
+    setDoctorPick(id);
+    setDate("");
+    setTimeSlot("");
+  }
+  function chooseDay(next: string) {
+    setDate(next);
+    setTimeSlot("");
   }
 
-  useEffect(() => {
-    async function fetchData() {
-      try {
-        const [usersRes, profileRes] = await Promise.all([
-          fetch("/api/users"),
-          fetch("/api/users/me"),
-        ]);
-
-        const usersData = await usersRes.json();
-        const profileData = await profileRes.json().catch(() => null);
-
-        if (role === "patient") {
-          setDoctors(usersData.doctors || []);
-
-          const preferred = profileData?.user?.preferredDoctorId;
-
-          if (preferred) {
-            const prefId =
-              preferred?._id?.toString() || preferred?.toString() || "";
-            const prefName =
-              preferred?.name ||
-              usersData.doctors?.find((d: any) => d._id === prefId)?.name ||
-              "";
-
-            setPreferredDoctorId(prefId);
-            setPreferredDoctorName(prefName);
-            setForm((f) => ({
-              ...f,
-              patientId: userId,
-              doctorId: prefId,
-            }));
-          } else {
-            setForm((f) => ({ ...f, patientId: userId }));
-          }
-        }
-
-        if (role === "doctor") {
-          setPatients(usersData.patients || []);
-          setForm((f) => ({
-            ...f,
-            doctorId: userId,
-          }));
-        }
-
-        if (role === "receptionist") {
-          setPatients(usersData.patients || []);
-          setDoctors(usersData.doctors || []);
-        }
-      } catch {
-        setError("Failed to load form data");
-      }
-    }
-
-    fetchData();
-  }, [role, userId]);
-
-  useEffect(() => {
-    const effectiveClinicId = form.clinicId || clinicId;
-    if (!form.doctorId || !form.date || !effectiveClinicId) return;
-
-    setFetchingSlots(true);
-    setSlots([]);
-    setForm((f) => ({ ...f, timeSlot: "" }));
-
-    fetch(
-      `/api/clinics/${effectiveClinicId}/slots?doctorId=${form.doctorId}&date=${form.date}`,
-    )
-      .then((r) => r.json())
-      .then((data) => setSlots(data.slots || []))
-      .catch(() => setError("Failed to load available slots"))
-      .finally(() => setFetchingSlots(false));
-  }, [form.doctorId, form.date, form.clinicId, clinicId]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
+  async function book() {
+    if (!ready) return;
+    setBusy(true);
     setError("");
-
     try {
-      const res = await fetch("/api/appointments", {
+      await api("/api/appointments", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
         body: JSON.stringify({
-          ...form,
-          clinicId: form.clinicId || clinicId,
-          date: new Date(form.date).toISOString(),
+          patientId: isDoctor ? patientId : userId,
+          doctorId,
+          clinicId,
+          date,
+          timeSlot,
+          reason: reason.trim() || undefined,
         }),
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Booking failed");
-        return;
+      toast.success(`Booked for ${formatDay(date)} at ${timeSlot.slice(0, 5)}`);
+      router.push("/dashboard/appointments?scope=upcoming");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
+      // Someone else took the time (409), or it is no longer open (422): show fresh times.
+      if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+        setTimeSlot("");
+        day.mutate();
+        calendar.mutate();
       }
-
-      router.push("/dashboard/appointments");
-    } catch {
-      setError("Something went wrong");
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
-  };
-
-  const availableSlots = slots.filter((s) => s.available);
-
-  const inputClass =
-    "w-full border border-gray-300 rounded px-3 py-2 text-sm text-black";
+  }
 
   return (
-    <PageWrapper>
-      <div className="max-w-lg">
-        <ClinicGuard hasClinic={!!clinicId} role={role}>
-          <button
-            onClick={() => router.back()}
-            className="w-9 h-9 hover:text-neutral-500 flex items-center justify-center transition-colors"
-          >
-            <ArrowBackOutlinedIcon
-              sx={{ fontSize: 20, color: "var(--color-text-neutral)" }}
-            />{" "}
-            Back
-          </button>
-          {error && clinicId ? (
-            <div className="bg-red-50 text-red-600 text-sm px-4 py-3 rounded mb-4">
-              {error}
-            </div>
-          ) : null}
-          <form
-            onSubmit={handleSubmit}
-            className="bg-white border border-gray-200 rounded-lg p-6 flex flex-col gap-4"
-          >
-            {(role === "doctor" || role === "receptionist") && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Patient
-                </label>
-                <select
-                  value={form.patientId}
-                  onChange={(e) =>
-                    setForm({ ...form, patientId: e.target.value })
-                  }
-                  className={inputClass}
-                  required
-                >
-                  <option value="">Select patient</option>
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="space-y-4">
+        {isDoctor ? (
+          <DataCard title="Patient" description="Who the visit is for">
+            {people.error ? (
+              <p className="text-sm text-error-text">{people.error.message}</p>
+            ) : (
+              <Select value={patientId} onValueChange={setPatientId} disabled={!people.data}>
+                <SelectTrigger aria-label="Patient" className="w-full sm:w-80">
+                  <SelectValue placeholder={people.data ? "Choose a patient" : "Loading patients…"} />
+                </SelectTrigger>
+                <SelectContent>
                   {patients.map((p) => (
-                    <option key={p._id} value={p._id}>
+                    <SelectItem key={p._id} value={p._id}>
                       {p.name}
-                    </option>
+                    </SelectItem>
                   ))}
-                </select>
-              </div>
+                </SelectContent>
+              </Select>
             )}
-
-            {role !== "doctor" && (
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Doctor
-                  {role === "patient" && preferredDoctorId && (
-                    <span className="ml-2 text-xs text-blue-500 font-normal">
-                      (preferred doctor)
-                    </span>
-                  )}
-                </label>
-
-                {role === "patient" && preferredDoctorId ? (
-                  <div className="relative">
-                    <input
-                      type="text"
-                      value={preferredDoctorName}
-                      disabled
-                      className="w-full border border-gray-200 bg-gray-50 rounded px-3 py-2 text-sm text-black cursor-not-allowed"
-                    />
-                    <p className="text-xs text-gray-400 mt-1">
-                      To change your doctor,{" "}
-                      <Link
-                        href="/dashboard/settings"
-                        className="text-blue-500 hover:underline"
-                      >
-                        update your settings
-                      </Link>
-                      .
-                    </p>
-                  </div>
-                ) : (
-                  <select
-                    value={form.doctorId}
-                    onChange={(e) =>
-                      setForm({ ...form, doctorId: e.target.value })
-                    }
-                    className={inputClass}
-                    required
-                  >
-                    <option value="">Select doctor</option>
-                    {doctors.map((d) => (
-                      <option key={d._id} value={d._id}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
+          </DataCard>
+        ) : (
+          <DataCard title="Doctor" description={preferred ? "Your preferred doctor" : "Who you would like to see"}>
+            {preferred ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="font-medium">{preferred.name}</p>
+                <Link href="/dashboard/settings" className="text-[13px] font-medium text-primary hover:underline">
+                  Change in Settings
+                </Link>
               </div>
-            )}
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Date
-              </label>
-              <input
-                type="date"
-                value={form.date}
-                min={new Date().toISOString().split("T")[0]}
-                onChange={(e) => setForm({ ...form, date: e.target.value })}
-                className={inputClass}
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Time Slot
-                {fetchingSlots && (
-                  <span className="ml-2 text-xs text-gray-400">
-                    Loading slots...
-                  </span>
-                )}
-              </label>
-
-              {form.doctorId &&
-                form.date &&
-                !fetchingSlots &&
-                availableSlots.length === 0 && (
-                  <p className="text-sm text-red-500">
-                    No available slots for this doctor on this date.
-                  </p>
-                )}
-
-              {availableSlots.length > 0 && (
-                <select
-                  value={form.timeSlot}
-                  onChange={(e) =>
-                    setForm({ ...form, timeSlot: e.target.value })
-                  }
-                  className={inputClass}
-                  required
-                >
-                  <option value="">Select a slot</option>
-                  {availableSlots.map((s) => (
-                    <option key={s.timeSlot} value={s.timeSlot}>
-                      {s.timeSlot}
-                    </option>
+            ) : people.error || me.error ? (
+              <p className="text-sm text-error-text">{(people.error ?? me.error)?.message}</p>
+            ) : people.data && doctors.length === 0 ? (
+              <EmptyNote>This clinic has no doctors yet.</EmptyNote>
+            ) : (
+              <Select value={doctorPick} onValueChange={chooseDoctor} disabled={!people.data || !me.data}>
+                <SelectTrigger aria-label="Doctor" className="w-full sm:w-80">
+                  <SelectValue placeholder={people.data ? "Choose a doctor" : "Loading doctors…"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {doctors.map((d) => (
+                    <SelectItem key={d._id} value={d._id}>
+                      {d.name}
+                    </SelectItem>
                   ))}
-                </select>
-              )}
-            </div>
+                </SelectContent>
+              </Select>
+            )}
+          </DataCard>
+        )}
 
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Reason{" "}
-                <span className="text-gray-400 font-normal">(optional)</span>
-              </label>
-              <textarea
-                value={form.reason}
-                onChange={(e) => setForm({ ...form, reason: e.target.value })}
-                className={inputClass}
-                rows={3}
-                placeholder="Brief reason for visit"
-              />
+        <DataCard
+          title="Day"
+          description="Lagos time. Closed and full days can't be picked."
+          action={
+            doctorId && (
+              <div className="flex items-center gap-1">
+                <Button variant="outline" size="icon-sm" aria-label="Earlier days" disabled={!canGoBack} onClick={() => setFrom(addDays(from, -WINDOW))}>
+                  <ChevronLeft />
+                </Button>
+                <Button variant="outline" size="icon-sm" aria-label="Later days" disabled={!canGoOn} onClick={() => setFrom(addDays(from, WINDOW))}>
+                  <ChevronRight />
+                </Button>
+              </div>
+            )
+          }
+        >
+          {!doctorId ? (
+            <EmptyNote>Choose a doctor first.</EmptyNote>
+          ) : calendar.error ? (
+            <p className="text-sm text-error-text">{calendar.error.message}</p>
+          ) : (
+            <div className={calendar.isValidating && calendar.data ? "opacity-60 transition-opacity" : "transition-opacity"}>
+              <DayStrip days={calendar.data?.days} value={date} onChange={chooseDay} />
             </div>
+          )}
+        </DataCard>
 
-            <button
-              type="submit"
-              disabled={loading || !form.timeSlot}
-              className="w-full bg-blue-600 text-white py-2 rounded font-medium hover:bg-blue-700 disabled:opacity-50 transition"
-            >
-              {loading ? "Booking..." : "Book Appointment"}
-            </button>
-          </form>
-        </ClinicGuard>
+        <DataCard title="Time" description={date ? formatDay(date) : undefined}>
+          {!date ? (
+            <EmptyNote>Choose a day to see its times.</EmptyNote>
+          ) : day.error ? (
+            <p className="text-sm text-error-text">{day.error.message}</p>
+          ) : day.data && !day.data.slots.some((s) => s.available) ? (
+            <EmptyNote>No free times left on this day. Try another day.</EmptyNote>
+          ) : (
+            <SlotGrid slots={day.data?.slots} value={timeSlot} onChange={setTimeSlot} />
+          )}
+        </DataCard>
       </div>
-    </PageWrapper>
+
+      <DataCard title="Your booking" className="h-auto lg:sticky lg:top-4">
+        <dl className="grid grid-cols-[5.5rem_1fr] gap-x-3 gap-y-2 text-sm">
+          <dt className="text-muted-foreground">Doctor</dt>
+          <dd className="font-medium">{doctorName ?? "–"}</dd>
+          <dt className="text-muted-foreground">Patient</dt>
+          <dd className="font-medium">{patientName ?? "–"}</dd>
+          <dt className="text-muted-foreground">Day</dt>
+          <dd className="font-medium">{date ? formatDay(date) : "–"}</dd>
+          <dt className="text-muted-foreground">Time</dt>
+          <dd className="font-mono font-medium tabular-nums">{timeSlot ? timeSlot.slice(0, 5) : "–"}</dd>
+        </dl>
+
+        <div className="mt-5 space-y-1.5">
+          <Label htmlFor="reason">
+            Reason <span className="font-normal text-muted-foreground">(optional)</span>
+          </Label>
+          <Textarea
+            id="reason"
+            rows={3}
+            maxLength={REASON_MAX}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="A few words help the doctor prepare"
+          />
+          <p className="text-right text-xs text-muted-foreground tabular-nums">
+            {reason.length}/{REASON_MAX}
+          </p>
+        </div>
+
+        {error && (
+          <p role="alert" className="mt-3 rounded-md bg-error-light px-3 py-2 text-sm text-error-text">
+            {error}
+          </p>
+        )}
+
+        <Button className="mt-4 w-full" disabled={!ready || busy} onClick={book}>
+          {busy ? "Booking…" : "Book this visit"}
+        </Button>
+        <p className="mt-3 text-xs text-muted-foreground">
+          {isDoctor ? "The patient can cancel any time before the visit starts." : "You can cancel any time before the visit starts."}
+        </p>
+      </DataCard>
+    </div>
   );
 }

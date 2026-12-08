@@ -1,279 +1,199 @@
-/* eslint-disable react-hooks/set-state-in-effect */
-/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useMemo, useState } from "react";
+import useSWR from "swr";
+import { useSession } from "@/components/layout/SessionProvider";
 import SearchInput from "@/components/ui/SearchInput";
 import Pagination from "@/components/ui/Pagination";
 import PageTour from "@/components/ui/PageTour";
+import { VisitTimeline } from "@/components/ehr/VisitTimeline";
+import type { VisitRecord } from "@/components/ehr/types";
+import { DataCard, EmptyNote } from "@/components/dashboard/DataCard";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TOURS } from "@/lib/tour";
-import PageWrapper from "@/components/layout/PageWrapper";
+import { fetcher } from "@/lib/hooks/fetcher";
 
-const ITEMS_PER_PAGE = 10;
+/*
+ * The patient's own record: every visit from every clinic, and who has
+ * opened it ("Who viewed my records", from the access log).
+ */
+
+type View = {
+  _id: string;
+  createdAt: string;
+  resource: "profile" | "visits" | "documents" | "chart";
+  viewerId: { name: string } | null;
+  clinicId: { name: string } | null;
+};
+
+const PER_PAGE = 10;
+const RESOURCE_LABELS: Record<View["resource"], string> = {
+  profile: "Health profile",
+  visits: "Visit records",
+  documents: "Documents",
+  chart: "Full chart",
+};
+const when = new Intl.DateTimeFormat("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" });
+
+function ListSkeleton() {
+  return (
+    <div className="space-y-3" aria-busy="true" aria-label="Loading">
+      <Skeleton className="h-16 w-full" />
+      <Skeleton className="h-16 w-full" />
+      <Skeleton className="h-16 w-full" />
+    </div>
+  );
+}
 
 export default function MyRecordsPage() {
-  const [records, setRecords] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<any>(null);
-  // search state
+  return (
+    <div className="space-y-4">
+      <PageTour tourId="patient-my-records" steps={TOURS.patient["my-records"]} />
+      <Tabs defaultValue="visits">
+        <TabsList>
+          <TabsTrigger value="visits">Visits</TabsTrigger>
+          <TabsTrigger value="views">Who viewed my records</TabsTrigger>
+        </TabsList>
+        <TabsContent value="visits" className="pt-2">
+          <Visits />
+        </TabsContent>
+        <TabsContent value="views" className="pt-2">
+          <Views />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
+
+function Visits() {
+  const { clinicId } = useSession();
+  const { data, error } = useSWR<{ records: VisitRecord[] }>("/api/ehr/visits/my-records", fetcher);
   const [search, setSearch] = useState("");
+  const [order, setOrder] = useState<"desc" | "asc">("desc");
+  const [page, setPage] = useState(1);
 
-  // filter and sort state
-  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
+  const records = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const found = (data?.records ?? []).filter(
+      (r) =>
+        !q ||
+        [r.doctorId?.name, r.clinicId?.name, r.diagnosis, ...(r.prescriptions ?? []).map((rx) => rx.medication)].some((v) =>
+          v?.toLowerCase().includes(q),
+        ),
+    );
+    const time = (r: VisitRecord) => new Date(r.appointmentId?.date ?? r.createdAt).getTime();
+    return found.sort((a, b) => (order === "asc" ? time(a) - time(b) : time(b) - time(a)));
+  }, [data, search, order]);
 
-  // pagination state
-  const [currentPage, setCurrentPage] = useState(1);
-
-  useEffect(() => {
-    fetch("/api/ehr/visits/my-records")
-      .then((r) => r.json())
-      .then((data) => setRecords(data.records || []))
-      .finally(() => setLoading(false));
-  }, []);
-
-  const filtered = useMemo(() => {
-    let result = [...records];
-
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      result = result.filter(
-        (r) =>
-          r.doctorId?.name?.toLowerCase().includes(q) ||
-          r.diagnosis?.toLowerCase().includes(q) ||
-          r.prescriptions?.some((rx: any) =>
-            rx.medication?.toLowerCase().includes(q),
-          ),
-      );
-    }
-
-    result.sort((a, b) => {
-      const diff =
-        new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
-      return sortOrder === "asc" ? diff : -diff;
-    });
-
-    return result;
-  }, [records, search, sortOrder]);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [search, sortOrder]);
-
-  const totalPages = Math.ceil(filtered.length / ITEMS_PER_PAGE);
-  const paginated = filtered.slice(
-    (currentPage - 1) * ITEMS_PER_PAGE,
-    currentPage * ITEMS_PER_PAGE,
-  );
-
-  if (loading) return (
-    <PageWrapper>
-     
-      <p className="text-gray-500">Loading your records...</p>
-    </PageWrapper>
-  );
+  const clinics = new Set((data?.records ?? []).map((r) => r.clinicId?._id).filter(Boolean)).size;
+  const totalPages = Math.max(1, Math.ceil(records.length / PER_PAGE));
+  const shown = records.slice((page - 1) * PER_PAGE, page * PER_PAGE);
 
   return (
-    <PageWrapper>
-      <PageTour
-        tourId="patient-my-records"
-        steps={TOURS.patient["my-records"]}
-      />
-
-      <p className="text-sm text-gray-500 mb-4">
-        Visit summaries from your appointments including prescriptions, lab
-        tests, and follow-up details.
-      </p>
-
-      {/* Filters */}
-      <div className="flex gap-3 mb-4">
-        <div className="flex-1">
+    <DataCard
+      title="Your visits"
+      description={
+        clinics > 1
+          ? `From ${clinics} clinics. Your record follows you, so every CareQueue clinic you visit adds to it.`
+          : "Your record follows you, so every CareQueue clinic you visit adds to it."
+      }
+    >
+      <div className="mb-4 flex flex-wrap gap-3">
+        <div className="min-w-52 flex-1">
           <SearchInput
-            placeholder="Search by doctor, diagnosis or medication..."
-            onSearch={setSearch}
+            placeholder="Search by doctor, clinic, diagnosis or medicine"
+            onSearch={(q) => {
+              setSearch(q);
+              setPage(1);
+            }}
           />
         </div>
-        <select
-          value={sortOrder}
-          onChange={(e) => setSortOrder(e.target.value as "asc" | "desc")}
-          className="border border-gray-300 rounded px-3 py-2 text-sm text-black focus:outline-none focus:ring-2 focus:ring-blue-500"
+        <Select
+          value={order}
+          onValueChange={(v) => {
+            setOrder(v as "desc" | "asc");
+            setPage(1);
+          }}
         >
-          <option value="desc">Newest First</option>
-          <option value="asc">Oldest First</option>
-        </select>
+          <SelectTrigger aria-label="Order" className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="desc">Newest first</SelectItem>
+            <SelectItem value="asc">Oldest first</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
 
-      <p className="text-xs text-gray-400 mb-3">
-        {filtered.length} record{filtered.length !== 1 ? "s" : ""}
-        {search ? " found" : ""}
-      </p>
-
-      {/* Record detail modal */}
-      {selected && (
-        <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg shadow-lg p-6 w-full max-w-lg mx-4 max-h-[80vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-bold text-gray-800">Visit Summary</h3>
-              <button
-                onClick={() => setSelected(null)}
-                className="text-gray-400 hover:text-gray-600"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-4 text-sm">
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-                <div>
-                  <p className="text-xs text-gray-400 uppercase tracking-wide">
-                    Doctor
-                  </p>
-                  <p className="font-medium text-gray-800 mt-0.5">
-                    Dr. {selected.doctorId?.name || "—"}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-gray-400 uppercase tracking-wide">
-                    Date
-                  </p>
-                  <p className="font-medium text-gray-800 mt-0.5">
-                    {new Date(
-                      selected.appointmentId?.date || selected.createdAt,
-                    ).toDateString()}
-                  </p>
-                </div>
-              </div>
-
-              {/* Diagnosis */}
-              <div>
-                <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">
-                  Diagnosis
-                </p>
-                <p className="text-gray-700 bg-gray-50 rounded p-3">
-                  {selected.diagnosis || "—"}
-                </p>
-              </div>
-
-              {/* Prescriptions */}
-              {selected.prescriptions?.length > 0 && (
-                <div>
-                  <p className="text-xs text-gray-400 uppercase tracking-wide mb-2">
-                    Prescriptions
-                  </p>
-                  <div className="flex flex-col gap-2">
-                    {selected.prescriptions.map((rx: any, i: number) => (
-                      <div key={i} className="bg-blue-50 rounded p-3">
-                        <p className="font-medium text-blue-800">
-                          {rx.medication}
-                        </p>
-                        <p className="text-xs text-blue-600 mt-0.5">
-                          {rx.dosage} · {rx.frequency} · {rx.duration}
-                        </p>
-                        {rx.instructions && (
-                          <p className="text-xs text-blue-500 mt-0.5">
-                            {rx.instructions}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Lab Tests */}
-              {selected.labTestsOrdered?.length > 0 && (
-                <div>
-                  <p className="text-xs text-gray-400 uppercase tracking-wide mb-2">
-                    Lab Tests Ordered
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {selected.labTestsOrdered.map((lab: string, i: number) => (
-                      <span
-                        key={i}
-                        className="bg-purple-50 text-purple-700 text-xs px-2 py-1 rounded-full"
-                      >
-                        {lab}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Follow Up */}
-              {selected.followUpDate && (
-                <div>
-                  <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">
-                    Follow-Up Date
-                  </p>
-                  <p className="text-gray-700 font-medium">
-                    {new Date(selected.followUpDate).toDateString()}
-                  </p>
-                </div>
-              )}
-
-              {/* Referral */}
-              {selected.referral && (
-                <div>
-                  <p className="text-xs text-gray-400 uppercase tracking-wide mb-1">
-                    Referral
-                  </p>
-                  <p className="text-gray-700">{selected.referral}</p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {paginated.length === 0 ? (
-        <div className="bg-white border border-gray-200 rounded-lg p-8 text-center">
-          <p className="text-gray-400 text-sm">
-            {search ? "No records match your search." : "No visit records yet."}
-          </p>
-        </div>
+      {error && !data ? (
+        <p className="text-sm text-error-text" role="alert">
+          {error.message}
+        </p>
+      ) : !data ? (
+        <ListSkeleton />
+      ) : shown.length === 0 ? (
+        <EmptyNote>{search ? "No visits match your search." : "No visit records yet. They appear here after a doctor writes up your visit."}</EmptyNote>
       ) : (
-        <div className="flex flex-col gap-3">
-          {paginated.map((record) => (
-            <button
-              key={record._id}
-              onClick={() => setSelected(record)}
-              className="bg-white border border-gray-200 rounded-lg p-4 text-left hover:border-blue-300 hover:shadow-sm transition"
-            >
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-medium text-gray-800">
-                    Dr. {record.doctorId?.name || "—"}
-                  </p>
-                  <p className="text-xs text-gray-500 mt-0.5">
-                    {new Date(
-                      record.appointmentId?.date || record.createdAt,
-                    ).toDateString()}
-                    {record.appointmentId?.timeSlot &&
-                      ` · ${record.appointmentId.timeSlot}`}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-xs text-gray-600 font-medium">
-                    {record.diagnosis?.substring(0, 40)}
-                    {record.diagnosis?.length > 40 ? "..." : ""}
-                  </p>
-                  {record.prescriptions?.length > 0 && (
-                    <p className="text-xs text-blue-500 mt-0.5">
-                      {record.prescriptions.length} prescription
-                      {record.prescriptions.length !== 1 ? "s" : ""}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
+        <VisitTimeline records={shown} currentClinicId={clinicId} showNotes={false} />
       )}
 
-      <Pagination
-        currentPage={currentPage}
-        totalPages={totalPages}
-        onPageChange={setCurrentPage}
-      />
-    </PageWrapper>
+      {data && (
+        <Pagination
+          currentPage={page}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          summary={`${records.length} visit${records.length === 1 ? "" : "s"}${search ? " found" : ""}`}
+        />
+      )}
+    </DataCard>
+  );
+}
+
+function Views() {
+  const { data, error } = useSWR<{ views: View[] }>("/api/ehr/access-log", fetcher);
+  const views = data?.views ?? [];
+
+  return (
+    <DataCard
+      title="Who viewed my records"
+      description="Each time a doctor opens your records, it is listed here for a year."
+      flush
+    >
+      {error && !data ? (
+        <p className="p-5 text-sm text-error-text" role="alert">
+          {error.message}
+        </p>
+      ) : !data ? (
+        <div className="p-5">
+          <ListSkeleton />
+        </div>
+      ) : views.length === 0 ? (
+        <EmptyNote>No doctor has opened your records yet.</EmptyNote>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="pl-5">Doctor</TableHead>
+              <TableHead>Clinic</TableHead>
+              <TableHead>What they opened</TableHead>
+              <TableHead className="pr-5 text-right">When</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {views.map((v) => (
+              <TableRow key={v._id}>
+                <TableCell className="pl-5 font-medium">{v.viewerId?.name ?? "A doctor"}</TableCell>
+                <TableCell className="text-muted-foreground">{v.clinicId?.name ?? "–"}</TableCell>
+                <TableCell>{RESOURCE_LABELS[v.resource] ?? v.resource}</TableCell>
+                <TableCell className="pr-5 text-right text-muted-foreground tabular-nums">{when.format(new Date(v.createdAt))}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </DataCard>
   );
 }

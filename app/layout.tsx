@@ -1,26 +1,23 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Funnel_Display, Funnel_Sans, DM_Mono } from "next/font/google";
 import "./globals.css";
+import { cn } from "@/lib/utils";
+import { Providers } from "@/components/Providers";
 
 /**
- * Inter is self-hosted rather than pulled from fonts.googleapis.com.
+ * The dealt type pairing (docs/design-system.md): Funnel Display for
+ * headings, Funnel Sans for text, DM Mono for figures and codes.
  *
- * next/font downloads the CSS and font files at build time and serves
- * them from this origin, so no request reaches Google from a visitor's
- * browser. Two reasons that matters here:
- *
- *  - Privacy. A third-party stylesheet request reveals every visitor's IP
- *    address and the page they are on. On a healthcare app, the page URL
- *    alone can be sensitive.
- *  - CSP. Self-hosting lets style-src and font-src stay at 'self' instead
- *    of allowlisting external hosts.
+ * Fonts are self-hosted rather than pulled from fonts.googleapis.com.
+ * next/font downloads the files at build time and serves them from this
+ * origin, so no request reaches Google from a visitor's browser:
+ *  - Privacy. A third-party request reveals every visitor's IP address and
+ *    the page they are on. On a healthcare app the URL alone can be sensitive.
+ *  - CSP. font-src and style-src can stay at 'self'.
  */
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "800"],
-  display: "swap",
-  variable: "--font-inter",
-});
+const display = Funnel_Display({ subsets: ["latin"], display: "swap", variable: "--font-funnel-display" });
+const sans = Funnel_Sans({ subsets: ["latin"], display: "swap", variable: "--font-funnel-sans" });
+const mono = DM_Mono({ subsets: ["latin"], weight: ["400", "500"], display: "swap", variable: "--font-dm-mono" });
 
 export const metadata: Metadata = {
   title: "CareQueue",
@@ -47,8 +44,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={inter.variable}>
-      <body>{children}</body>
+    <html lang="en" className={cn("font-sans", display.variable, sans.variable, mono.variable)}>
+      <body>
+        <Providers>{children}</Providers>
+      </body>
     </html>
   );
 }

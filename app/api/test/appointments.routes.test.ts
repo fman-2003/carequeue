@@ -5,9 +5,8 @@ const mocks = vi.hoisted(() => ({
   requireRole: vi.fn(),
   requireClinic: vi.fn(),
   assertSameOrigin: vi.fn(),
-  getAppointments: vi.fn(),
+  listAppointments: vi.fn(),
   createAppointment: vi.fn(),
-  find: vi.fn(),
 }));
 vi.mock("@/lib/auth/middleware", () => ({
   authenticate: mocks.authenticate,
@@ -16,11 +15,11 @@ vi.mock("@/lib/auth/middleware", () => ({
   assertSameOrigin: mocks.assertSameOrigin,
 }));
 vi.mock("@/lib/services/appointment.service", () => ({
-  getAppointments: mocks.getAppointments,
+  listAppointments: mocks.listAppointments,
   createAppointment: mocks.createAppointment,
 }));
-vi.mock("@/lib/models/VisitRecord", () => ({ default: { find: mocks.find } }));
 
+import { NextRequest } from "next/server";
 import { GET, POST } from "../appointments/route";
 
 describe("appointments routes", () => {
@@ -87,13 +86,32 @@ describe("appointments routes", () => {
     );
   });
 
-  it("returns service data from the list endpoint", async () => {
-    mocks.getAppointments.mockResolvedValue([{ _id: "appointment-1" }]);
+  it("returns one page from the list endpoint, with parsed query values", async () => {
+    const page = { items: [{ _id: "appointment-1" }], page: 2, limit: 10, total: 11, totalPages: 2 };
+    mocks.listAppointments.mockResolvedValue(page);
     const response = await GET(
-      new Request("http://care.test/api/appointments") as never,
+      new NextRequest("http://care.test/api/appointments?page=2&limit=10&status=active"),
     );
-    await expect(response.json()).resolves.toEqual({
-      appointments: [{ _id: "appointment-1" }],
-    });
+    await expect(response.json()).resolves.toEqual(page);
+    expect(mocks.listAppointments).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "patient-1" }),
+      expect.objectContaining({ page: 2, limit: 10, status: "active" }),
+    );
+  });
+
+  it("rejects an oversized page before calling the service", async () => {
+    const response = await GET(new NextRequest("http://care.test/api/appointments?limit=5000"));
+    expect(response.status).toBe(400);
+    expect(mocks.listAppointments).not.toHaveBeenCalled();
+  });
+
+  it("rejects a search that tries to smuggle in an operator", async () => {
+    const response = await GET(new NextRequest("http://care.test/api/appointments?doctorId[$ne]=x"));
+    // Unknown keys are dropped, so this is just an unfiltered list.
+    expect(response.status).toBe(200);
+    expect(mocks.listAppointments).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.not.objectContaining({ "doctorId[$ne]": expect.anything() }),
+    );
   });
 });

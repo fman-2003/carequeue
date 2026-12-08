@@ -77,7 +77,6 @@ const VisitRecordSchema = new Schema<IVisitRecord>(
 );
 
 VisitRecordSchema.index({ patientId: 1, createdAt: -1 });
-VisitRecordSchema.index({ appointmentId: 1 });
 
 export default mongoose.models.VisitRecord ||
   mongoose.model<IVisitRecord>("VisitRecord", VisitRecordSchema);

@@ -1,11 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { authenticate, assertSameOrigin } from "@/lib/auth/middleware";
 import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { signToken } from "@/lib/auth/jwt";
+import { endAllSessions } from "@/lib/auth/sessionVersion";
 import { setSessionCookie } from "@/lib/auth/session";
+import { sendEmail } from "@/lib/notifications/email";
+import { passwordChangedEmail } from "@/lib/notifications/emailTemplates";
 import { passwordSchema } from "@/lib/validations/auth.schema";
 import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { handleRouteError, readJson } from "@/lib/security/errors";
@@ -31,7 +34,7 @@ export async function PATCH(req: NextRequest) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   /**
@@ -88,20 +91,21 @@ export async function PATCH(req: NextRequest) {
     await user.save();
 
     /**
-     * Re-issue the session after a credential change.
-     *
-     * Tokens are self-contained and are not tracked server-side, so any
-     * token minted before the change stays valid until it expires. Issuing
-     * a fresh one at least rotates the cookie in this browser; a proper
-     * "sign out everywhere" needs a token version on the user document
-     * that verifyToken checks — noted in SECURITY.md.
+     * Sign out every other device: raising the session version makes
+     * every older token fail. This browser gets a fresh token with the
+     * new version, so the person stays signed in here.
      */
+    const sv = await endAllSessions(payload.userId);
     const token = signToken({
       userId: payload.userId,
       email: payload.email,
       role: payload.role,
       clinicId: payload.clinicId,
+      sv,
     });
+
+    // Tell the owner by email, in case it was not them.
+    after(() => sendEmail(passwordChangedEmail(user.email, user.name)));
 
     const response = NextResponse.json({
       message: "Password updated successfully",

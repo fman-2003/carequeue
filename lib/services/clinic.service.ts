@@ -1,25 +1,43 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import Clinic from "@/lib/models/Clinic";
 import User from "@/lib/models/User";
+import { AppError } from "@/lib/security/errors";
 import {
   CreateClinicInput,
   UpdateClinicInput,
 } from "@/lib/validations/clinic.schema";
 
+/**
+ * An admin creates exactly one clinic, once.
+ *
+ * Step 1 claims the admin's empty clinicId in a single update that only
+ * matches while it is still null. Two requests racing here: one matches,
+ * the other matches nothing and is refused. The unique index on
+ * clinics.adminId is a second guard. If creating the clinic then fails
+ * (for example a duplicate email), the claim is undone.
+ */
 export async function createClinic(data: CreateClinicInput, adminId: string) {
   await connectDB();
-  
-  try {
-    
-    const existing = await Clinic.findOne({ email: data.email });
-    if (existing) throw new Error("A clinic with this email already exists");
 
-    const clinic = await Clinic.create({ ...data, adminId });
-    await User.findByIdAndUpdate(adminId, { clinicId: clinic._id })
-    return clinic;
-  } catch (error: any) {
-    throw new Error(error.message);
+  const clinicId = new mongoose.Types.ObjectId();
+  const claim = await User.updateOne(
+    { _id: adminId, role: "admin", clinicId: null },
+    { $set: { clinicId } },
+  );
+  if (claim.modifiedCount === 0) {
+    throw new AppError("Your account is already linked to a clinic", 403);
+  }
+
+  try {
+    return await Clinic.create({ ...data, _id: clinicId, adminId });
+  } catch (error: unknown) {
+    await User.updateOne({ _id: adminId, clinicId }, { $set: { clinicId: null } });
+    if ((error as { code?: number }).code === 11000) {
+      throw new AppError("A clinic with this email already exists", 409);
+    }
+    throw error;
   }
 }
 
@@ -48,7 +66,7 @@ export async function updateClinic(
     const clinic = await Clinic.findOneAndUpdate(
       { _id: id, adminId },
       { $set: data },
-      { new: true },
+      { returnDocument: "after" },
     );
 
     if (!clinic)

@@ -1,198 +1,242 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
-/**
- * TAILWIND V4 THEME CONFIGURATION
- * Custom colors, fonts, shadows, animations are all
- * defined here inside @theme instead of tailwind.config.js
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * CareQueue design tokens.
+ *
+ * The palette ("three-stones") and type pairing ("funnel") were dealt by the
+ * taste skill for a clinic (see docs/design-system.md): a stone ground with a
+ * muted olive accent, calm like a clinic room, with no hospital-blue cliché.
+ * Every colour below is the dealt palette or a mix of it, so Tailwind
+ * classes, shadcn components and charts all share one set.
  */
-@theme {
-  /* ── FONTS ─────────────────────────────── */
-  /* Supplied by next/font in app/layout.tsx — self-hosted, no external request. */
-  --font-family-sans: var(--font-inter), system-ui, -apple-system, sans-serif;
-
-  /* ── PRIMARY — CareQueue Blue ──────────── */
-  --color-primary-50: #eef3ff;
-  --color-primary-100: #dce8ff;
-  --color-primary-200: #b9d1ff;
-  --color-primary-300: #85b0ff;
-  --color-primary-400: #4d89ff;
-  --color-primary-500: #1a6bff;
-  --color-primary-600: #0050e6;
-  --color-primary-700: #003db8;
-  --color-primary-800: #002e8f;
-  --color-primary-900: #001f6b;
-  --color-primary: #1a6bff;
-  --color-primary-dark: #0050e6;
-  --color-primary-light: #eef3ff;
-  --color-primary-muted: #dbeafe;
-
-  /* ── SECONDARY — Health Teal ───────────── */
-  --color-secondary-50: #ecfeff;
-  --color-secondary-100: #cffafe;
-  --color-secondary-200: #a5f3fc;
-  --color-secondary-300: #67e8f9;
-  --color-secondary-400: #22d3ee;
-  --color-secondary-500: #06b6d4;
-  --color-secondary-600: #0891b2;
-  --color-secondary-700: #0e7490;
-  --color-secondary-800: #155e75;
-  --color-secondary-900: #164e63;
-  --color-secondary: #06b6d4;
-  --color-secondary-dark: #0891b2;
-  --color-secondary-light: #ecfeff;
-
-  /* ── ACCENT — Warm Amber ───────────────── */
-  --color-accent: #f59e0b;
-  --color-accent-dark: #d97706;
-  --color-accent-light: #fffbeb;
-
-  /* ── NEUTRALS — Slate ──────────────────── */
-  --color-neutral-50: #f8fafc;
-  --color-neutral-100: #f1f5f9;
-  --color-neutral-200: #e2e8f0;
-  --color-neutral-300: #cbd5e1;
-  --color-neutral-400: #94a3b8;
-  --color-neutral-500: #64748b;
-  --color-neutral-600: #475569;
-  --color-neutral-700: #334155;
-  --color-neutral-800: #1e293b;
-  --color-neutral-900: #0f172a;
-
-  /* ── STATUS ────────────────────────────── */
-  --color-success: #10b981;
-  --color-success-light: #d1fae5;
-  --color-success-dark: #059669;
-  --color-success-text: #065f46;
-
-  --color-warning: #f59e0b;
-  --color-warning-light: #fef3c7;
-  --color-warning-dark: #d97706;
-  --color-warning-text: #92400e;
-
-  --color-error: #ef4444;
-  --color-error-light: #fee2e2;
-  --color-error-dark: #dc2626;
-  --color-error-text: #991b1b;
-
-  --color-info: #3b82f6;
-  --color-info-light: #dbeafe;
-  --color-info-dark: #2563eb;
-  --color-info-text: #1e40af;
-
-  /* ── SHADOWS ───────────────────────────── */
-  --shadow-soft: 0 2px 12px rgba(0, 0, 0, 0.06);
-  --shadow-medium: 0 4px 24px rgba(0, 0, 0, 0.1);
-  --shadow-strong: 0 8px 40px rgba(0, 0, 0, 0.15);
-  --shadow-primary: 0 4px 20px rgba(26, 107, 255, 0.3);
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
-
-  /* ── ANIMATIONS ────────────────────────── */
-  --animate-fade-in: fadeIn 0.3s ease-out;
-  --animate-slide-up: slideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1);
-  --animate-scale-in: scaleIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  --animate-bounce-soft: bounceSoft 0.5s ease-out;
-}
-
-/* ─────────────────────────────────────────────
-   CSS CUSTOM PROPERTIES
-   Mirror of theme values for use in raw CSS,
-   Chart.js configs, and inline styles.
-───────────────────────────────────────────────── */
 :root {
-  --color-bg: #f8fafc;
-  --color-surface: #ffffff;
-  --color-border: #e2e8f0;
-  --color-border-light: #f1f5f9;
-  --color-text-primary: #1e293b;
-  --color-text-secondary: #64748b;
-  --color-text-muted: #94a3b8;
-  --appbar-height: 64px;
-  --sidebar-width: 224px;
-  --transition-fast: 150ms ease;
-  --transition-base: 250ms ease;
+  /* The dealt palette, kept exactly as printed. */
+  --p-bg: #eeecea; --p-surface: #e4e1dd; --p-ink: #333231; --p-muted: #625f5b;
+  --p-accent: #5c6b54; --p-accent-ink: #ffffff; --p-action: #5c6b54; --p-action-ink: #ffffff;
+  --p-inv-bg: #333231; --p-inv-surface: #3e3d3c; --p-inv-ink: #eeecea; --p-inv-muted: #adaba9;
+  --p-inv-accent: #eeecea; --p-inv-accent-ink: #333231; --p-inv-action: #eeecea; --p-inv-action-ink: #333231;
+  --display-tracking: -0.03em;
+
+  /* shadcn's names for things, pointed at the palette. */
+  --background: var(--p-bg);
+  --foreground: var(--p-ink);
+  --card: color-mix(in oklab, var(--p-bg) 45%, white);
+  --card-foreground: var(--p-ink);
+  --popover: var(--card);
+  --popover-foreground: var(--p-ink);
+  --primary: var(--p-action);
+  --primary-foreground: var(--p-action-ink);
+  --secondary: var(--p-surface);
+  --secondary-foreground: var(--p-ink);
+  --muted: var(--p-surface);
+  --muted-foreground: var(--p-muted);
+  --accent: color-mix(in oklab, var(--p-accent) 12%, var(--card));
+  --accent-foreground: var(--p-ink);
+  --destructive: #a8322a;
+  --border: color-mix(in oklab, var(--p-ink) 14%, transparent);
+  --input: color-mix(in oklab, var(--p-ink) 22%, transparent);
+  --ring: var(--p-accent);
+  --radius: 0.625rem; /* "soft" */
+
+  --sidebar: var(--p-surface);
+  --sidebar-foreground: var(--p-ink);
+  --sidebar-primary: var(--p-action);
+  --sidebar-primary-foreground: var(--p-action-ink);
+  --sidebar-accent: color-mix(in oklab, var(--p-ink) 7%, var(--p-surface));
+  --sidebar-accent-foreground: var(--p-ink);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  /* Appointment and risk states. Earthy, to sit on stone; never violet. */
+  --success: #4f7a4a;
+  --warning: #a86b14;
+  --info: #3f6475;
+
+  /*
+   * Charts: sage, ochre, teal, terracotta, deep blue, in this order (the
+   * order is what keeps neighbours apart for colour-blind readers).
+   * Checked with the dataviz validator on the card surface, the donut's
+   * last-to-first pair included: colour-blind separation 18.7 (target 8),
+   * normal vision 25.5 (floor 15). Ochre and teal are under 3:1 against the
+   * card, so every chart also shows labels or a table.
+   */
+  --chart-1: #3c812b;
+  --chart-2: #e9ab2b;
+  --chart-3: #33a3b4;
+  --chart-4: #ae4024;
+  --chart-5: #234f99;
+  /* The "previous period" line: a quiet grey, so the current one leads. */
+  --chart-muted: color-mix(in oklab, var(--p-ink) 35%, var(--card));
+
+  /*
+   * Landing grounds, mixed from the palette: a dark olive for the hero and
+   * cards, a near-black for the "how it works" band, and a pale sage for
+   * headlines on those dark grounds (7:1 or more on ground-deep).
+   */
+  --ground-deep: color-mix(in oklab, var(--p-accent) 38%, var(--p-ink));
+  --ground-night: color-mix(in oklab, var(--p-ink) 72%, black);
+  --glow: color-mix(in oklab, var(--p-accent) 18%, white);
 }
 
-/* ─────────────────────────────────────────────
-   KEYFRAMES
-───────────────────────────────────────────────── */
-@keyframes fadeIn {
-  from {
-    opacity: 0;
+@theme inline {
+  /* Fonts: self-hosted by next/font in app/layout.tsx. */
+  --font-sans: var(--font-funnel-sans), system-ui, sans-serif;
+  --font-heading: var(--font-funnel-display), var(--font-funnel-sans), system-ui, sans-serif;
+  --font-mono: var(--font-dm-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-muted: var(--chart-muted);
+  --color-ground-deep: var(--ground-deep);
+  --color-ground-night: var(--ground-night);
+  --color-glow: var(--glow);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+
+  /* State colours, each with a light ground and a dark text shade. */
+  --color-success: var(--success);
+  --color-success-light: color-mix(in oklab, var(--success) 14%, white);
+  --color-success-dark: color-mix(in oklab, var(--success) 85%, black);
+  --color-success-text: color-mix(in oklab, var(--success) 70%, black);
+  --color-warning: var(--warning);
+  --color-warning-light: color-mix(in oklab, var(--warning) 14%, white);
+  --color-warning-dark: color-mix(in oklab, var(--warning) 85%, black);
+  --color-warning-text: color-mix(in oklab, var(--warning) 70%, black);
+  --color-error: var(--destructive);
+  --color-error-light: color-mix(in oklab, var(--destructive) 12%, white);
+  --color-error-dark: color-mix(in oklab, var(--destructive) 85%, black);
+  --color-error-text: color-mix(in oklab, var(--destructive) 70%, black);
+  --color-info: var(--info);
+  --color-info-light: color-mix(in oklab, var(--info) 14%, white);
+  --color-info-dark: color-mix(in oklab, var(--info) 85%, black);
+  --color-info-text: color-mix(in oklab, var(--info) 70%, black);
+
+  /* Shadows, from the ink colour. */
+  --shadow-card: 0 1px 2px color-mix(in oklab, var(--p-ink) 8%, transparent);
+  --shadow-medium: 0 4px 24px color-mix(in oklab, var(--p-ink) 10%, transparent);
+  --shadow-strong: 0 8px 40px color-mix(in oklab, var(--p-ink) 16%, transparent);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
   }
+  html {
+    @apply font-sans;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  body {
+    @apply bg-background text-foreground;
+    line-height: 1.5;
+  }
+  /* Headings in the display face: weight 400 to 500 and tight tracking, as dealt. */
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-heading);
+    font-weight: 500;
+    letter-spacing: var(--display-tracking);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+}
+
+/*
+ * The landing's soft "sky": sage light pooling over the olive accent, the
+ * way the reference pages use a sky photograph. CSS only, so no download.
+ */
+@utility bg-meadow {
+  background:
+    radial-gradient(50% 40% at 18% 10%, color-mix(in oklab, var(--glow) 30%, transparent), transparent 70%),
+    radial-gradient(36% 30% at 84% 28%, color-mix(in oklab, var(--glow) 16%, transparent), transparent 70%),
+    linear-gradient(170deg, var(--p-accent) 0%, color-mix(in oklab, var(--p-accent) 60%, var(--ground-deep)) 45%, var(--ground-deep) 100%);
+}
+
+/*
+ * The soft band of colour across the top of the login and signup pages:
+ * sage on the left, light in the middle, warm stone on the right, fading
+ * into the page ground.
+ */
+@utility bg-wash {
+  background:
+    radial-gradient(48% 100% at 8% 0%, color-mix(in oklab, var(--p-accent) 52%, transparent), transparent 72%),
+    radial-gradient(38% 80% at 52% 0%, color-mix(in oklab, var(--glow) 95%, transparent), transparent 72%),
+    radial-gradient(44% 90% at 94% 0%, color-mix(in oklab, var(--p-accent) 24%, var(--p-muted) 14%), transparent 72%);
+  mask-image: linear-gradient(to bottom, black 25%, transparent);
+}
+
+/*
+ * A pulse running along an SVG line (the flow diagrams). The path needs
+ * pathLength="100" and a dash such as "12 88"; this moves the dash along it.
+ * Only when the visitor allows motion.
+ */
+@keyframes flow-dash {
   to {
-    opacity: 1;
+    stroke-dashoffset: -100;
+  }
+}
+@utility animate-flow {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: flow-dash 2.8s linear infinite;
   }
 }
 
-@keyframes slideUp {
-  from {
-    transform: translateY(24px);
-    opacity: 0;
+/* A linked card lifts 2px on hover (the taste rule). Not with reduced motion. */
+@utility lift {
+  transition: translate 150ms ease, box-shadow 150ms ease;
+  &:hover {
+    translate: 0 -2px;
   }
-  to {
-    transform: translateY(0);
-    opacity: 1;
+  @media (prefers-reduced-motion: reduce) {
+    &:hover {
+      translate: none;
+    }
   }
-}
-
-@keyframes scaleIn {
-  from {
-    transform: scale(0.94);
-    opacity: 0;
-  }
-  to {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-
-@keyframes bounceSoft {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-6px);
-  }
-}
-
-/* ─────────────────────────────────────────────
-   BASE STYLES
-───────────────────────────────────────────────── */
-* {
-  box-sizing: border-box;
-}
-
-html {
-  scroll-behavior: smooth;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-body {
-  font-family: var(--font-inter), system-ui, sans-serif;
-  background-color: var(--color-bg);
-  color: var(--color-text-primary);
-  line-height: 1.5;
-}
-
-*:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: #f1f5f9;
-}
-::-webkit-scrollbar-thumb {
-  background: #e2e8f0;
-  border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
 }

@@ -2,6 +2,10 @@
 import mongoose, { Schema, Document } from "mongoose";
 import bcrypt from "bcryptjs";
 
+import { LANGUAGES, ROLES, type Language, type UserRole } from "@/lib/constants";
+
+export { LANGUAGES, ROLES, type Language, type UserRole };
+
 /**
  * The IUser interface is TypeScript telling you exactly
  * what shape a User document has. This gives you autocomplete
@@ -11,12 +15,16 @@ export interface IUser extends Document {
   name: string;
   email: string;
   password: string;
-  role: "admin" | "doctor" | "receptionist" | "patient";
+  role: UserRole;
   clinicId?: mongoose.Types.ObjectId;
   preferredDoctorId?: mongoose.Types.ObjectId;
   profilePicture?: string;
+  preferredLanguage: Language;
   phone?: string;
   isVerified: boolean;
+  sessionVersion: number;
+  passwordResetHash?: string;
+  passwordResetExpires?: Date;
   createdAt: Date;
   updatedAt: Date;
 
@@ -36,9 +44,11 @@ const UserSchema = new Schema<IUser>(
     password: { type: String, required: true, minlength: 6, select: false },
     role: {
       type: String,
-      enum: ["admin", "doctor", "receptionist", "patient"],
+      enum: ROLES,
       default: "patient",
     },
+    // A doctor's or admin's clinic is set once and never changes. A
+    // patient's can change, with limits (see clinic-transfer.service).
     clinicId: {
       type: Schema.Types.ObjectId,
       ref: "Clinic",
@@ -53,6 +63,7 @@ const UserSchema = new Schema<IUser>(
       type: String,
       default: null,
     },
+    preferredLanguage: { type: String, enum: LANGUAGES, default: "en" },
     /**
      * Sparse, because a unique index counts missing values as a single
      * null: without it only one account in the whole system could exist
@@ -65,6 +76,19 @@ const UserSchema = new Schema<IUser>(
      */
     phone: { type: String, unique: true, sparse: true, trim: true },
     isVerified: { type: Boolean, default: false },
+    /**
+     * Copied into every session token. Raising it (password reset or
+     * change) ends every older session, because their tokens then carry
+     * a lower number. See lib/auth/sessionVersion.ts.
+     */
+    sessionVersion: { type: Number, default: 0 },
+    /**
+     * A password reset link's token is never stored, only its SHA-256
+     * hash, so a database leak cannot be turned into working links.
+     * Cleared when the link is used; a new request replaces it.
+     */
+    passwordResetHash: { type: String, select: false, index: { sparse: true } },
+    passwordResetExpires: { type: Date, select: false },
   },
   { timestamps: true },
 );
@@ -79,6 +103,8 @@ UserSchema.set("toJSON", {
   transform: (_doc, ret) => {
     const plain = ret as unknown as Record<string, unknown>;
     delete plain.password;
+    delete plain.passwordResetHash;
+    delete plain.passwordResetExpires;
     delete plain.__v;
     return plain;
   },

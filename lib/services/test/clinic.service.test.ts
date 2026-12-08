@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   connectDB: vi.fn(),
   clinic: { findOne: vi.fn(), create: vi.fn(), findById: vi.fn(), findOneAndUpdate: vi.fn() },
-  user: { findByIdAndUpdate: vi.fn() },
+  user: { updateOne: vi.fn() },
 }));
 
 vi.mock("@/lib/db", () => ({ connectDB: mocks.connectDB }));
@@ -24,25 +24,35 @@ const clinicInput = {
 describe("clinic service", () => {
   beforeEach(() => mocks.connectDB.mockResolvedValue(undefined));
 
+  // The race between two requests is covered against a real database in
+  // tests/integration/clinic-transfer.test.ts.
   describe("createClinic", () => {
-    it("rejects duplicate emails before writing a clinic", async () => {
-      mocks.clinic.findOne.mockResolvedValue({ _id: "existing" });
+    it("refuses an admin who already has a clinic, before writing one", async () => {
+      mocks.user.updateOne.mockResolvedValue({ modifiedCount: 0 });
 
-      await expect(createClinic(clinicInput, "admin-1")).rejects.toThrow(
-        "A clinic with this email already exists",
-      );
+      await expect(createClinic(clinicInput, "admin-1")).rejects.toThrow("already linked to a clinic");
       expect(mocks.clinic.create).not.toHaveBeenCalled();
     });
 
-    it("persists the supplied clinic data with its owning admin", async () => {
-      const created = { _id: "clinic-1", ...clinicInput };
-      mocks.clinic.findOne.mockResolvedValue(null);
-      mocks.clinic.create.mockResolvedValue(created);
-      mocks.user.findByIdAndUpdate.mockResolvedValue({});
+    it("gives back the admin's claim when the email is taken", async () => {
+      mocks.user.updateOne.mockResolvedValue({ modifiedCount: 1 });
+      mocks.clinic.create.mockRejectedValue(Object.assign(new Error("dup"), { code: 11000 }));
 
-      await expect(createClinic(clinicInput, "admin-1")).resolves.toBe(created);
-      expect(mocks.clinic.create).toHaveBeenCalledWith({ ...clinicInput, adminId: "admin-1" });
-      expect(mocks.user.findByIdAndUpdate).toHaveBeenCalledWith("admin-1", { clinicId: "clinic-1" });
+      await expect(createClinic(clinicInput, "admin-1")).rejects.toThrow("A clinic with this email already exists");
+      // Second call: the claim is undone, so the admin can try again.
+      expect(mocks.user.updateOne).toHaveBeenLastCalledWith(
+        expect.objectContaining({ _id: "admin-1" }),
+        { $set: { clinicId: null } },
+      );
+    });
+
+    it("creates the clinic with the id it claimed for the admin", async () => {
+      mocks.user.updateOne.mockResolvedValue({ modifiedCount: 1 });
+      mocks.clinic.create.mockImplementation(async (doc) => doc);
+
+      const created = await createClinic(clinicInput, "admin-1");
+      const claimedId = mocks.user.updateOne.mock.calls[0][1].$set.clinicId;
+      expect(created).toMatchObject({ ...clinicInput, adminId: "admin-1", _id: claimedId });
     });
   });
 
@@ -63,7 +73,7 @@ describe("clinic service", () => {
       expect(mocks.clinic.findOneAndUpdate).toHaveBeenCalledWith(
         { _id: "clinic-1", adminId: "wrong-admin" },
         { $set: { name: "Changed" } },
-        { new: true },
+        { returnDocument: "after" },
       );
     });
   });

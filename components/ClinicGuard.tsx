@@ -1,38 +1,23 @@
-"use client";
-
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { DataCard, EmptyNote } from "@/components/dashboard/DataCard";
 
-interface ClinicGuardProps {
-  hasClinic: boolean;
-  role: string;
-  children: React.ReactNode;
-}
+/** Shows the one next step when a page needs a clinic the user does not have yet. */
+export default function ClinicGuard({ hasClinic, role, children }: { hasClinic: boolean; role: string; children: React.ReactNode }) {
+  if (hasClinic) return <>{children}</>;
 
-export default function ClinicGuard({
-  hasClinic,
-  role,
-  children,
-}: ClinicGuardProps) {
-  if (!hasClinic) {
-    const href = role === "admin" ? "/dashboard/clinic" : "/dashboard/settings";
-    const message =
-      role === "admin"
-        ? "You need to create a clinic before accessing this page."
-        : "You need to select a clinic in settings before accessing this page.";
-    const label = role === "admin" ? "Create Clinic →" : "Go to Settings →";
-
-    return (
-      <div className="flex flex-col items-center justify-center h-64 gap-4">
-        <p className="text-gray-500 text-sm text-center max-w-sm">{message}</p>
-        <Link
-          href={href}
-          className="text-sm bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 transition"
-        >
-          {label}
-        </Link>
-      </div>
-    );
-  }
-
-  return <>{children}</>;
+  const admin = role === "admin";
+  return (
+    <DataCard>
+      <EmptyNote
+        action={
+          <Button asChild>
+            <Link href={admin ? "/dashboard/clinic" : "/dashboard/settings"}>{admin ? "Create your clinic" : "Choose a clinic"}</Link>
+          </Button>
+        }
+      >
+        {admin ? "Create your clinic first. This page fills in once it exists." : "Choose your clinic in Settings first. This page fills in once you have one."}
+      </EmptyNote>
+    </DataCard>
+  );
 }

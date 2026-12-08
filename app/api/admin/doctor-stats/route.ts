@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import {
   authenticate,
   requireRole,
@@ -13,7 +14,7 @@ import Waitlist from "@/lib/models/Waitlist";
 import { handleServiceError } from "@/lib/security/errors";
 
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const roleError = requireRole(payload.role, ["admin"]);
@@ -47,8 +48,12 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const [appointments, waitlistCount] = await Promise.all([
-      Appointment.find({ doctorId, clinicId }).select("status").lean(),
+    const [byStatus, waitlistCount] = await Promise.all([
+      // Counted in the database: five numbers back instead of every booking.
+      Appointment.aggregate<{ _id: string; count: number }>([
+        { $match: { doctorId: new mongoose.Types.ObjectId(doctorId), clinicId: new mongoose.Types.ObjectId(clinicId) } },
+        { $group: { _id: "$status", count: { $sum: 1 } } },
+      ]),
 
       // Scoped to the clinic as well; the count previously spanned every
       // clinic this doctor might appear in.
@@ -59,15 +64,12 @@ export async function GET(req: NextRequest) {
       }),
     ]);
 
-    const total = appointments.length;
-    const completed = appointments.filter(
-      (a) => a.status === "completed",
-    ).length;
-    const noShow = appointments.filter((a) => a.status === "no-show").length;
-    const cancelled = appointments.filter(
-      (a) => a.status === "cancelled",
-    ).length;
-    const pending = appointments.filter((a) => a.status === "pending").length;
+    const count = (status: string) => byStatus.find((row) => row._id === status)?.count ?? 0;
+    const total = byStatus.reduce((sum, row) => sum + row.count, 0);
+    const completed = count("completed");
+    const noShow = count("no-show");
+    const cancelled = count("cancelled");
+    const pending = count("pending");
     const closed = completed + noShow;
 
     return NextResponse.json({

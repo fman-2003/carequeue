@@ -1,554 +1,412 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { getRole, getClinicId } from "@/lib/auth/getSession";
+import { CirclePlus } from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { useSession } from "@/components/layout/SessionProvider";
 import ClinicGuard from "@/components/ClinicGuard";
 import ConfirmModal from "@/components/ConfirmModal";
 import Pagination from "@/components/ui/Pagination";
 import SearchInput from "@/components/ui/SearchInput";
 import PageTour from "@/components/ui/PageTour";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DataCard, EmptyNote } from "@/components/dashboard/DataCard";
+import { StatusBadge, statusLabel } from "@/components/dashboard/StatusBadge";
+import { formatNumber, formatPercent } from "@/components/dashboard/format";
 import { TOURS } from "@/lib/tour";
-import PageWrapper from "@/components/layout/PageWrapper";
+import { useAppointments, useListParams, type AppointmentRow } from "@/lib/hooks/useAppointments";
+import { formatDay, lagosToday } from "@/lib/utils/time";
+import type { AppointmentStatus } from "@/lib/constants";
 
-const ITEMS_PER_PAGE = 15;
+const PAGE_SIZE = 15;
 
-// Reads the cached session hint that the dashboard layout refreshes
-// from the server. UI convenience only: every API route re-derives
-// role, clinic, and identity from the signed session cookie.
-function getRoleFromToken(): string {
-  return getRole();
-}
+const SCOPES = [
+  { id: "all", label: "All" },
+  { id: "today", label: "Today" },
+  { id: "upcoming", label: "Upcoming" },
+  { id: "past", label: "Past" },
+];
 
-function getClinicIdFromToken(): string | null {
-  return getClinicId();
-}
+const STATUS_FILTERS = [
+  { id: "all", label: "Any status" },
+  { id: "active", label: "Pending or confirmed" },
+  { id: "pending", label: "Pending" },
+  { id: "confirmed", label: "Confirmed" },
+  { id: "completed", label: "Completed" },
+  { id: "cancelled", label: "Cancelled" },
+  { id: "no-show", label: "No-show" },
+];
 
-const STATUS_STYLES: Record<string, string> = {
-  pending: "bg-yellow-100 text-yellow-700",
-  confirmed: "bg-green-100 text-green-700",
-  cancelled: "bg-gray-100 text-gray-500",
-  completed: "bg-blue-100 text-blue-700",
-  "no-show": "bg-red-100 text-red-600",
-};
-
+/** What each change does, said before it happens. */
 const STATUS_WARNINGS: Record<string, string> = {
-  cancelled:
-    "Careful! Cancelling this appointment will notify the next patient on the waitlist that this slot is now available.",
-  completed:
-    "Mark this appointment as completed.  This action cannot be undone.",
-  "no-show":
-    "Mark this patient as a no-show. They will be notified via WhatsApp.",
-  confirmed:
-    "Confirm this appointment. The patient will be notified via WhatsApp.",
-  pending: "Set this appointment back to pending status.",
+  cancelled: "The slot opens up, and the first patient on the waitlist is told it is free.",
+  completed: "This closes the visit. It cannot be undone, and you can add notes afterwards.",
+  "no-show": "The patient is marked as missed and told by WhatsApp.",
+  confirmed: "The patient is told by WhatsApp that the visit is confirmed.",
+};
+const DONE_MESSAGES: Record<string, string> = {
+  cancelled: "Appointment cancelled",
+  completed: "Visit marked as completed",
+  "no-show": "Marked as a no-show",
+  confirmed: "Appointment confirmed",
 };
 
-function AppointmentDetailModal({
-  appointment,
-  onClose,
-}: {
-  appointment: any;
-  onClose: () => void;
-}) {
+/** Doctor actions per status. Closed appointments have none. */
+const DOCTOR_ACTIONS: Partial<Record<AppointmentStatus, { label: string; status: AppointmentStatus }[]>> = {
+  pending: [
+    { label: "Confirm", status: "confirmed" },
+    { label: "Cancel", status: "cancelled" },
+  ],
+  confirmed: [
+    { label: "Complete", status: "completed" },
+    { label: "No-show", status: "no-show" },
+    { label: "Cancel", status: "cancelled" },
+  ],
+};
+
+/**
+ * The buttons a row offers. They follow the server's rules (in
+ * changeAppointmentStatus), so no button leads to an error: a visit is
+ * closed (completed, no-show) only from its day on, confirmed only before it
+ * starts, and a patient cancels only before it starts.
+ */
+function actionsFor(appt: AppointmentRow, role: string, now = Date.now()) {
+  const started = new Date(appt.startsAt).getTime() <= now;
+  const dayHasCome = appt.date.slice(0, 10) <= lagosToday(new Date(now));
+  if (role === "doctor") {
+    return (DOCTOR_ACTIONS[appt.status] ?? []).filter((a) =>
+      a.status === "confirmed" ? !started : a.status === "completed" || a.status === "no-show" ? dayHasCome : true,
+    );
+  }
+  if (role === "patient" && (appt.status === "pending" || appt.status === "confirmed") && !started) {
+    return [{ label: "Cancel", status: "cancelled" as const }];
+  }
+  return [];
+}
+
+const startTime = (timeSlot: string) => timeSlot.slice(0, 5);
+
+function DetailSheet({ appointment, onClose }: { appointment: AppointmentRow | null; onClose: () => void }) {
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg shadow-lg p-4 sm:p-6 w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="font-bold text-gray-800">Appointment Details</h3>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 text-lg leading-none"
-          >
-            ✕
-          </button>
-        </div>
-
-        <div className="flex flex-col gap-3 text-sm">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-            {[
-              { label: "Patient", value: appointment.patientId?.name },
-              { label: "Doctor", value: appointment.doctorId?.name },
-              {
-                label: "Date",
-                value: new Date(appointment.date).toDateString(),
-              },
-              { label: "Time Slot", value: appointment.timeSlot },
-              { label: "Status", value: appointment.status },
-              {
-                label: "Risk",
-                value:
-                  appointment.noShowRisk != null
-                    ? `${Math.round(appointment.noShowRisk * 100)}%`
-                    : "—",
-              },
-            ].map(({ label, value }) => (
-              <div key={label}>
-                <p className="text-xs text-gray-400 uppercase tracking-wide">
-                  {label}
-                </p>
-                <p className="font-medium text-gray-800 mt-0.5">
-                  {value || "—"}
-                </p>
+    <Sheet open={!!appointment} onOpenChange={(open) => !open && onClose()}>
+      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+        {appointment && (
+          <>
+            <SheetHeader>
+              <SheetTitle>Appointment</SheetTitle>
+              <SheetDescription>
+                {formatDay(appointment.date)} at {startTime(appointment.timeSlot)}
+              </SheetDescription>
+            </SheetHeader>
+            <div className="space-y-5 px-4 text-sm">
+              <dl className="grid grid-cols-2 gap-4">
+                {[
+                  ["Patient", appointment.patientId?.name],
+                  ["Doctor", appointment.doctorId?.name],
+                  ["Clinic", appointment.clinicId?.name],
+                  ["Time", appointment.timeSlot],
+                  ["No-show risk", appointment.noShowRisk != null ? formatPercent(appointment.noShowRisk) : undefined],
+                  [
+                    "Booked on",
+                    new Date(appointment.createdAt).toLocaleDateString("en-GB", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    }),
+                  ],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-[13px] text-muted-foreground">{label}</dt>
+                    <dd className="mt-0.5 font-medium">{value || "–"}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div>
+                <p className="mb-1 text-[13px] text-muted-foreground">Status</p>
+                <StatusBadge status={appointment.status} />
               </div>
-            ))}
-          </div>
-
-          {appointment.reason && (
-            <div>
-              <p className="text-xs text-gray-400 uppercase tracking-wide">
-                Reason
-              </p>
-              <p className="text-gray-700 mt-0.5 bg-gray-50 rounded p-3">
-                {appointment.reason}
-              </p>
+              {appointment.reason && (
+                <div>
+                  <p className="mb-1 text-[13px] text-muted-foreground">Reason for the visit</p>
+                  <p className="rounded-lg bg-muted p-3">{appointment.reason}</p>
+                </div>
+              )}
             </div>
-          )}
-
-          <div>
-            <p className="text-xs text-gray-400 uppercase tracking-wide">
-              Booked On
-            </p>
-            <p className="text-gray-600 mt-0.5">
-              {new Date(appointment.createdAt).toDateString()}
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
+          </>
+        )}
+      </SheetContent>
+    </Sheet>
   );
 }
 
+// useSearchParams needs a Suspense boundary (Next.js docs).
 export default function AppointmentsPage() {
-  const role = getRoleFromToken();
-  const clinicId = getClinicIdFromToken();
-
-  const [appointments, setAppointments] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [statusLoading, setStatusLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  // detail modal
-  const [selectedAppt, setSelectedAppt] = useState<any>(null);
-
-  // confirm modal for status change
-  const [pendingChange, setPendingChange] = useState<{
-    id: string;
-    status: string;
-  } | null>(null);
-
-  // filter, sort, search state
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
-
-  // pagination
-  const [currentPage, setCurrentPage] = useState(1);
-
-  useEffect(() => {
-    fetch("/api/appointments")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.error) {
-          setError(data.error);
-          return;
-        }
-        setAppointments(data.appointments || []);
-      })
-      .catch(() => setError("Something went wrong"))
-      .finally(() => setLoading(false));
-  }, []);
-
-  const filtered = useMemo(() => {
-    let result = [...appointments];
-
-    // search by patient name, doctor name or timeslot
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      result = result.filter(
-        (a) =>
-          a.patientId?.name?.toLowerCase().includes(q) ||
-          a.doctorId?.name?.toLowerCase().includes(q) ||
-          a.timeSlot?.toLowerCase().includes(q),
-      );
-    }
-
-    // status filter
-    if (statusFilter !== "all") {
-      result = result.filter((a) => a.status === statusFilter);
-    }
-
-    // sort by date
-    result.sort((a, b) => {
-      const diff = new Date(a.date).getTime() - new Date(b.date).getTime();
-      return sortOrder === "asc" ? diff : -diff;
-    });
-
-    return result;
-  }, [appointments, search, statusFilter, sortOrder]);
-
-  // reset to page 1 whenever filters change
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [search, statusFilter, sortOrder]);
-
-  // paginate
-  const totalPages = Math.ceil(filtered.length / ITEMS_PER_PAGE);
-  const paginated = filtered.slice(
-    (currentPage - 1) * ITEMS_PER_PAGE,
-    currentPage * ITEMS_PER_PAGE,
+  return (
+    <Suspense fallback={<DataCard loading />}>
+      <AppointmentsList />
+    </Suspense>
   );
+}
 
-  async function executeStatusChange(id: string, status: string) {
+function AppointmentsList() {
+  // UI hints only: every API route re-checks role and clinic from the session cookie.
+  const { role, clinicId } = useSession();
+  const { query, update } = useListParams();
+  const { data, error, isValidating, changeStatus } = useAppointments({ ...query, limit: PAGE_SIZE });
+  const appointments = data?.items ?? [];
+
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<AppointmentRow | null>(null);
+  const [pendingChange, setPendingChange] = useState<{ id: string; status: AppointmentStatus } | null>(null);
+
+  async function executeStatusChange(id: string, status: AppointmentStatus) {
     setPendingChange(null);
-    setStatusLoading(true);
-
+    setBusy(true);
     try {
-      const res = await fetch(`/api/appointments/${id}`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ status }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        alert(data.error || "Update failed");
-        return;
-      }
-
-      setAppointments((prev) =>
-        prev.map((a) => (a._id === id ? { ...a, status } : a)),
-      );
-    } catch {
-      alert("Something went wrong");
+      await changeStatus(id, status);
+      toast.success(DONE_MESSAGES[status] ?? "Saved");
+    } catch (err) {
+      toast.error((err as Error).message || "That did not work. Please try again.");
     } finally {
-      setStatusLoading(false);
+      setBusy(false);
     }
   }
 
-  // DOCTOR ACTION BUTTONS
-  function DoctorActions({ appt }: { appt: any }) {
-    if (
-      appt.status !== "pending" &&
-      appt.status !== "confirmed" &&
-      appt.status !== "completed"
-    ) {
-      return <span className="text-xs text-gray-400">No actions</span>;
+  /** The row's buttons, or nothing. */
+  function Actions({ appt, className }: { appt: AppointmentRow; className?: string }) {
+    if (role === "doctor" && appt.status === "completed") {
+      return (
+        <Button variant={appt.hasVisitRecord ? "ghost" : "outline"} size="sm" asChild>
+          <Link href={`/dashboard/visit/${appt._id}`}>{appt.hasVisitRecord ? "View notes" : "Add notes"}</Link>
+        </Button>
+      );
     }
-
-    if (appt.status === "cancelled") {
-      return <span className="text-xs text-gray-400">Cancelled</span>;
-    }
-
-    const actions: { label: string; status: string; color: string }[] = [];
-
-    if (appt.status === "pending") {
-      actions.push({
-        label: "Confirm",
-        status: "confirmed",
-        color: "text-green-600 border-green-200 hover:bg-green-50",
-      });
-      actions.push({
-        label: "Cancel",
-        status: "cancelled",
-        color: "text-red-500 border-red-200 hover:bg-red-50",
-      });
-    }
-    if (appt.status === "confirmed") {
-      actions.push({
-        label: "Complete",
-        status: "completed",
-        color: "text-blue-600 border-blue-200 hover:bg-blue-50",
-      });
-      actions.push({
-        label: "No Show",
-        status: "no-show",
-        color: "text-orange-500 border-orange-200 hover:bg-orange-50",
-      });
-      actions.push({
-        label: "Cancel",
-        status: "cancelled",
-        color: "text-red-500 border-red-200 hover:bg-red-50",
-      });
-    }
-
+    const actions = actionsFor(appt, role);
+    if (!actions.length || appt.patientId?.transferred) return null;
     return (
-      <div className="flex flex-col gap-1">
-        {appt.status === "pending" && (
-          <>
-            <button
-              disabled={statusLoading}
-              onClick={(e) => {
-                e.stopPropagation();
-                setPendingChange({ id: appt._id, status: "confirmed" });
-              }}
-              className="text-xs px-2 py-1 border border-green-200 text-green-600 rounded hover:bg-green-50 transition"
-            >
-              Confirm
-            </button>
-            <button
-              disabled={statusLoading}
-              onClick={(e) => {
-                e.stopPropagation();
-                setPendingChange({ id: appt._id, status: "cancelled" });
-              }}
-              className="text-xs px-2 py-1 border border-red-200 text-red-500 rounded hover:bg-red-50 transition"
-            >
-              Cancel
-            </button>
-          </>
-        )}
-        {appt.status === "confirmed" && (
-          <>
-            <button
-              disabled={statusLoading}
-              onClick={(e) => {
-                e.stopPropagation();
-                setPendingChange({ id: appt._id, status: "completed" });
-              }}
-              className="text-xs px-2 py-1 border border-blue-200 text-blue-600 rounded hover:bg-blue-50 transition"
-            >
-              Complete
-            </button>
-            <button
-              disabled={statusLoading}
-              onClick={(e) => {
-                e.stopPropagation();
-                setPendingChange({ id: appt._id, status: "no-show" });
-              }}
-              className="text-xs px-2 py-1 border border-orange-200 text-orange-500 rounded hover:bg-orange-50 transition"
-            >
-              No Show
-            </button>
-            <button
-              disabled={statusLoading}
-              onClick={(e) => {
-                e.stopPropagation();
-                setPendingChange({ id: appt._id, status: "cancelled" });
-              }}
-              className="text-xs px-2 py-1 border border-red-200 text-red-500 rounded hover:bg-red-50 transition"
-            >
-              Cancel
-            </button>
-          </>
-        )}
-        {appt.status === "completed" && (
-          <Link
-            href={`/dashboard/visit/${appt._id}`}
-            onClick={(e) => e.stopPropagation()}
-            className={`text-xs px-2 py-1 border rounded transition text-center ${
-              appt.hasVisitRecord
-                ? "border-gray-300 text-gray-600 hover:bg-gray-50"
-                : "border-blue-300 text-blue-600 hover:bg-blue-50"
-            }`}
+      <div className={cn("flex flex-wrap justify-end gap-1.5", className)}>
+        {actions.map((action) => (
+          <Button
+            key={action.status}
+            size="sm"
+            variant={
+              action.status === "cancelled"
+                ? "destructive"
+                : action.status === "confirmed" || action.status === "completed"
+                  ? "default"
+                  : "outline"
+            }
+            disabled={busy}
+            onClick={() => setPendingChange({ id: appt._id, status: action.status })}
           >
-            {appt.hasVisitRecord ? "View Notes" : "Add Notes"}
-          </Link>
-        )}
+            {action.label}
+          </Button>
+        ))}
       </div>
     );
   }
 
-  if (loading)
+  /** The other party's name; opens the details, by mouse or keyboard. */
+  function OpenButton({ appt }: { appt: AppointmentRow }) {
     return (
-      <PageWrapper>
-        <p className="text-gray-500">Loading appointments...</p>
-      </PageWrapper>
+      <button
+        type="button"
+        onClick={() => setSelected(appt)}
+        className="text-left font-medium underline-offset-4 hover:underline"
+      >
+        {(showPatient ? appt.patientId?.name : appt.doctorId?.name) || "–"}
+      </button>
     );
-  if (error && appointments.length !== 0)
-    return (
-      <PageWrapper>
-        <p className="text-red-500">{error}</p>
-      </PageWrapper>
-    );
+  }
 
-  const tourSteps =
-    role === "admin"
-      ? TOURS.admin.appointments
-      : role === "doctor"
-        ? TOURS.doctor.appointments
-        : role === "patient"
-          ? TOURS.patient.appointments
-          : [];
+  const tourSteps = TOURS[role as keyof typeof TOURS]?.appointments ?? [];
+  const showPatient = role !== "patient";
+  // Admins read the list but never change a booking, so they get no actions column.
+  const showActions = role !== "admin";
+  const filtered = Boolean(query.q || query.status || query.scope);
 
   const content = (
-    <PageWrapper>
-      {tourSteps.length > 0 && (
-        <PageTour tourId={`${role}-appointments`} steps={tourSteps} />
-      )}
-      <div className="flex items-center justify-between mb-6">
-        {(role === "doctor" || role === "receptionist") && (
-          <Link
-            href="/dashboard/appointments/new"
-            className="bg-blue-600 text-white text-sm px-4 py-2 rounded hover:bg-blue-700 transition"
-          >
-            + Book New
-          </Link>
+    <div className="space-y-4">
+      {tourSteps.length > 0 && <PageTour tourId={`${role}-appointments`} steps={tourSteps} />}
+
+      {/* All filters in one row above the list they scope. */}
+      <div className="flex flex-wrap items-center gap-3">
+        <Tabs value={query.scope ?? "all"} onValueChange={(scope) => update({ scope: scope === "all" ? "" : scope })}>
+          <TabsList aria-label="When">
+            {SCOPES.map((s) => (
+              <TabsTrigger key={s.id} value={s.id}>
+                {s.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <div className="min-w-52 flex-1">
+          <SearchInput
+            placeholder={
+              role === "patient" ? "Search by doctor" : role === "doctor" ? "Search by patient" : "Search by patient or doctor"
+            }
+            defaultValue={query.q ?? ""}
+            onSearch={(q) => update({ q })}
+          />
+        </div>
+        <div className="flex w-full gap-3 sm:w-auto">
+          <Select value={query.status ?? "all"} onValueChange={(status) => update({ status: status === "all" ? "" : status })}>
+            <SelectTrigger aria-label="Status" className="flex-1 sm:w-48 sm:flex-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {STATUS_FILTERS.map((s) => (
+                <SelectItem key={s.id} value={s.id}>
+                  {s.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select value={query.sort ?? "newest"} onValueChange={(sort) => update({ sort: sort === "newest" ? "" : sort })}>
+            <SelectTrigger aria-label="Order" className="flex-1 sm:w-40 sm:flex-none">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="newest">Latest first</SelectItem>
+              <SelectItem value="oldest">Earliest first</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        {role !== "admin" && (
+          <Button asChild className="w-full sm:w-auto">
+            <Link href="/dashboard/appointments/new">
+              <CirclePlus /> {role === "patient" ? "Book a visit" : "Book a slot"}
+            </Link>
+          </Button>
         )}
       </div>
 
-      <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 mb-4">
-        <div className="flex-1 min-w-50 w-full sm:w-auto">
-          <SearchInput
-            placeholder="Search by patient or doctor name..."
-            onSearch={setSearch}
-          />
-        </div>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="border border-gray-300 rounded px-3 py-2 text-sm text-black w-full sm:w-auto focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          <option value="all">All Statuses</option>
-          <option value="pending">Pending</option>
-          <option value="confirmed">Confirmed</option>
-          <option value="completed">Completed</option>
-          <option value="cancelled">Cancelled</option>
-          <option value="no-show">No Show</option>
-        </select>
-        <select
-          value={sortOrder}
-          onChange={(e) => setSortOrder(e.target.value as "asc" | "desc")}
-          className="border border-gray-300 rounded px-3 py-2 text-sm text-black w-full sm:w-auto focus:outline-none focus:ring-2 focus:ring-blue-500"
-        >
-          <option value="asc">Date: Earliest First</option>
-          <option value="desc">Date: Latest First</option>
-        </select>
-      </div>
-
-      <p className="text-xs text-gray-400 mb-3">
-        {filtered.length} appointment{filtered.length !== 1 ? "s" : ""} found
-        {search || statusFilter !== "all" ? " (filtered)" : ""}
-      </p>
-      {paginated.length === 0 ? (
-        <div className="bg-white border border-gray-200 rounded-lg p-8 text-center">
-          <p className="text-gray-400 text-sm">
-            No appointments match your search.
+      <DataCard flush>
+        {error && !data ? (
+          <p className="p-5 text-sm text-error-text" role="alert">
+            {error.message}
           </p>
-        </div>
-      ) : (
-        <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-160">
-              <thead className="bg-primary border-b border-gray-200">
-                <tr>
-                  {[
-                    "Patient",
-                    "Doctor",
-                    "Date",
-                    "Time Slot",
-                    "Status",
-                    "Action",
-                  ].map((h) => (
-                    <th
-                      key={h}
-                      className="text-left px-4 py-3 text-gray-50 font-medium"
-                    >
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {paginated.map((appt) => (
-                  <tr
-                    key={appt._id}
-                    onClick={() => setSelectedAppt(appt)}
-                    className="odd:bg-neutral-50 even:bg-neutral-100 border-b border-neutral-300 cursor-pointer"
-                  >
-                    <td className="px-4 py-3 text-gray-800">
-                      {appt.patientId?.name || "—"}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600">
-                      {appt.doctorId?.name || "—"}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600">
-                      {new Date(appt.date).toDateString()}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600">{appt.timeSlot}</td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-1 rounded-full text-xs font-medium ${STATUS_STYLES[appt.status] || ""}`}
-                      >
-                        {appt.status}
-                      </span>
-                    </td>
-                    <td
-                      className="px-4 py-3"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {role === "doctor" && <DoctorActions appt={appt} />}
-                      {role === "patient" &&
-                        appt.status !== "cancelled" &&
-                        appt.status !== "completed" && (
-                          <button
-                            disabled={statusLoading}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPendingChange({
-                                id: appt._id,
-                                status: "cancelled",
-                              });
-                            }}
-                            className="text-xs text-red-500 border border-red-200 px-2 py-1 rounded hover:bg-red-50 transition"
-                          >
-                            Cancel
-                          </button>
-                        )}
-                      {role === "admin" && (
-                        <span className="text-xs text-gray-400">Read only</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        ) : !data ? (
+          <div className="space-y-3 p-5" aria-busy="true" aria-label="Loading appointments">
+            {Array.from({ length: 6 }, (_, i) => (
+              <Skeleton key={i} className="h-9 w-full" />
+            ))}
           </div>
-        </div>
-      )}
+        ) : appointments.length === 0 ? (
+          <EmptyNote
+            action={
+              filtered ? (
+                <Button variant="outline" onClick={() => update({ q: "", status: "", scope: "" })}>
+                  Clear the filters
+                </Button>
+              ) : role === "patient" ? (
+                <Button asChild>
+                  <Link href="/dashboard/appointments/new">Book a visit</Link>
+                </Button>
+              ) : undefined
+            }
+          >
+            {filtered ? "No appointments match these filters." : "No appointments yet."}
+          </EmptyNote>
+        ) : (
+          <div className={cn("transition-opacity", isValidating && "opacity-60")} aria-busy={isValidating}>
+            {/* Phones: one stacked row per appointment, so status and buttons are never off-screen. */}
+            <ul className="divide-y divide-border md:hidden">
+              {appointments.map((appt) => (
+                <li key={appt._id} className="space-y-2.5 px-4 py-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <OpenButton appt={appt} />
+                      <p className="mt-0.5 text-[13px] text-muted-foreground">
+                        {formatDay(appt.date)} · <span className="font-mono tabular-nums">{startTime(appt.timeSlot)}</span>
+                        {role === "admin" && appt.doctorId?.name && <> · {appt.doctorId.name}</>}
+                      </p>
+                    </div>
+                    <StatusBadge status={appt.status} />
+                  </div>
+                  {showActions && <Actions appt={appt} className="justify-start" />}
+                </li>
+              ))}
+            </ul>
+
+            <div className="hidden md:block">
+              <Table className="min-w-160">
+                <TableHeader>
+                  <TableRow>
+                    {/* Each role sees the other party; only admins need both names. */}
+                    <TableHead className="pl-5">{showPatient ? "Patient" : "Doctor"}</TableHead>
+                    {role === "admin" && <TableHead>Doctor</TableHead>}
+                    <TableHead>Date</TableHead>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Status</TableHead>
+                    {showActions && (
+                      <TableHead className="pr-5 text-right">
+                        <span className="sr-only">Actions</span>
+                      </TableHead>
+                    )}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {appointments.map((appt) => (
+                    <TableRow key={appt._id}>
+                      <TableCell className="pl-5">
+                        <OpenButton appt={appt} />
+                      </TableCell>
+                      {role === "admin" && <TableCell className="text-muted-foreground">{appt.doctorId?.name || "–"}</TableCell>}
+                      <TableCell>{formatDay(appt.date)}</TableCell>
+                      <TableCell className="font-mono tabular-nums">{startTime(appt.timeSlot)}</TableCell>
+                      <TableCell>
+                        <StatusBadge status={appt.status} />
+                      </TableCell>
+                      {showActions && (
+                        <TableCell className="pr-5 text-right">
+                          <Actions appt={appt} />
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          </div>
+        )}
+      </DataCard>
 
       <Pagination
-        currentPage={currentPage}
-        totalPages={totalPages}
-        onPageChange={setCurrentPage}
+        currentPage={data?.page ?? 1}
+        totalPages={data?.totalPages ?? 1}
+        onPageChange={(page) => update({ page })}
+        summary={data && `${formatNumber(data.total)} appointment${data.total === 1 ? "" : "s"}${filtered ? " match" : ""}`}
       />
 
-      {/* appointment detail modal */}
-      {selectedAppt && (
-        <AppointmentDetailModal
-          appointment={selectedAppt}
-          onClose={() => setSelectedAppt(null)}
-        />
-      )}
+      <DetailSheet appointment={selected} onClose={() => setSelected(null)} />
 
-      {/* status change modal */}
       {pendingChange && (
         <ConfirmModal
-          title="Confirm Status Change"
+          title={`${statusLabel(pendingChange.status)}?`}
           message={STATUS_WARNINGS[pendingChange.status] || "Are you sure?"}
-          confirmText="Yes, Proceed"
-          cancelText="Cancel"
+          confirmText={pendingChange.status === "cancelled" ? "Yes, cancel it" : "Yes, go ahead"}
+          cancelText="Not now"
           danger={pendingChange.status === "cancelled"}
-          onConfirm={() =>
-            executeStatusChange(pendingChange.id, pendingChange.status)
-          }
+          onConfirm={() => executeStatusChange(pendingChange.id, pendingChange.status)}
           onCancel={() => setPendingChange(null)}
         />
       )}
-    </PageWrapper>
+    </div>
   );
 
-  // patients don't need clinic guard on appointments
+  // Patients see their own appointments wherever they were booked.
   if (role === "patient") return content;
-
   return (
-    <PageWrapper>
-      <ClinicGuard hasClinic={!!clinicId} role={role}>
-        {content}
-      </ClinicGuard>
-    </PageWrapper>
+    <ClinicGuard hasClinic={!!clinicId} role={role}>
+      {content}
+    </ClinicGuard>
   );
 }

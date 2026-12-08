@@ -10,7 +10,7 @@ import { handleServiceError } from "@/lib/security/errors";
  * the admin's identity or the clinic's invite codes.
  */
 export async function GET(req: NextRequest) {
-  const { error } = authenticate(req);
+  const { error } = await authenticate(req);
   if (error) return error;
 
   try {

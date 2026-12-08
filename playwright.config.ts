@@ -97,5 +97,6 @@ export default defineConfig({
     command: "npm run dev -- --port 3001",
     url: "http://127.0.0.1:3001",
     reuseExistingServer: !process.env.CI,
+    timeout: 180_000,
   },
 });

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LANGUAGES, NG_PHONE } from "@/lib/constants";
 
 /**
  * bcrypt silently ignores everything past 72 bytes, so a 200-character
@@ -50,20 +51,15 @@ export const signupSchema = z
     phone: z
       .string()
       .trim()
-      .regex(
-        /^(\+234|0)[789][01]\d{8}$/,
-        "Invalid phone number (Use nigerian format)",
-      )
+      .regex(NG_PHONE, "Invalid phone number (Use nigerian format)")
       .optional(),
     /**
      * `admin` here means "clinic owner registering their own clinic", and
-     * `patient` is self-service. `doctor` and `receptionist` are the
-     * privileged in-clinic roles and are gated on a single-use invite code
-     * issued by that clinic's admin — see auth.service.signupUser.
+     * `patient` is self-service. `doctor` is gated on a single-use invite
+     * code issued by that clinic's admin — see auth.service.signupUser.
      */
-    role: z
-      .enum(["admin", "doctor", "receptionist", "patient"])
-      .default("patient"),
+    role: z.enum(["admin", "doctor", "patient"]).default("patient"),
+    preferredLanguage: z.enum(LANGUAGES).default("en"),
     inviteCode: z
       .string()
       .trim()
@@ -72,17 +68,14 @@ export const signupSchema = z
       .optional(),
   })
   /**
-   * An invite code is only meaningful for the two invited roles. Rejecting
-   * it elsewhere keeps anyone from probing which codes are live by
+   * An invite code is only meaningful for a doctor. Rejecting it
+   * elsewhere keeps anyone from probing which codes are live by
    * attaching one to a patient signup.
    */
   .refine(
-    (data) =>
-      !data.inviteCode ||
-      data.role === "doctor" ||
-      data.role === "receptionist",
+    (data) => !data.inviteCode || data.role === "doctor",
     {
-      message: "Invite codes only apply to doctor and receptionist accounts",
+      message: "Invite codes only apply to doctor accounts",
       path: ["inviteCode"],
     },
   );
@@ -100,6 +93,19 @@ export const loginSchema = z.object({
     .string()
     .min(1, "Invalid combination of email address and password")
     .max(MAX_PASSWORD_LENGTH),
+});
+
+export const forgotPasswordSchema = z.object({
+  email: z.email("Enter a valid email address").max(254).toLowerCase().trim(),
+});
+
+/** One message for every bad link (unknown, used or expired), so none can be told apart. */
+export const RESET_LINK_INVALID = "This reset link is invalid or has expired. Please request a new one.";
+
+export const resetPasswordSchema = z.object({
+  // The token is 32 random bytes in base64url, which is always 43 characters.
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, RESET_LINK_INVALID),
+  password: passwordSchema,
 });
 
 export type SignupInput = z.infer<typeof signupSchema>;
