@@ -28,7 +28,7 @@ export async function PATCH(req: NextRequest) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const roleError = requireRole(payload.role, ["patient"]);
@@ -70,6 +70,7 @@ export async function PATCH(req: NextRequest) {
       email: payload.email,
       role: payload.role,
       clinicId: parsed.data.clinicId,
+      sv: payload.sv,
     });
 
     return setSessionCookie(NextResponse.json({ clinicId: parsed.data.clinicId }), token);

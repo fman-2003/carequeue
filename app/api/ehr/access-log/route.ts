@@ -5,7 +5,7 @@ import { handleRouteError } from "@/lib/security/errors";
 
 /** GET: the patient's own "who viewed my records" list. Patients only. */
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const roleError = requireRole(payload.role, ["patient"]);

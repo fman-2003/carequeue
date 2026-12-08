@@ -6,6 +6,7 @@ import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
 import { verifyToken } from "@/lib/auth/jwt";
 import { SESSION_COOKIE } from "@/lib/auth/session";
+import { currentSessionVersion } from "@/lib/auth/sessionVersion";
 import type { SessionUser } from "@/lib/auth/types";
 
 type UserRow = {
@@ -47,7 +48,10 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   try {
-    return await loadSessionUser(verifyToken(token).userId);
+    const { userId, sv } = verifyToken(token);
+    // A session ended by a password reset or change counts as signed out.
+    if ((await currentSessionVersion(userId)) !== sv) return null;
+    return await loadSessionUser(userId);
   } catch {
     return null; // bad, expired or tampered token
   }

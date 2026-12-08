@@ -21,7 +21,7 @@ export async function POST(req: NextRequest, { params }: Params) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const { id } = await params;

@@ -9,7 +9,7 @@ import { handleServiceError } from "@/lib/security/errors";
  * own clinic. Used to populate the booking form.
  */
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   /**

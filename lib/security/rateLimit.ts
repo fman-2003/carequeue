@@ -123,6 +123,12 @@ export const RATE_LIMITS = {
   login: { limit: 8, windowMs: 15 * 60 * 1000 },
   /** Automated account creation. */
   signup: { limit: 5, windowMs: 60 * 60 * 1000 },
+  /** Reset link requests from one IP. Each one can send an email. */
+  resetRequest: { limit: 5, windowMs: 15 * 60 * 1000 },
+  /** Reset link requests for one address, so no inbox can be flooded from many IPs. */
+  resetEmail: { limit: 3, windowMs: 60 * 60 * 1000 },
+  /** New-password submits from one IP. */
+  resetSubmit: { limit: 10, windowMs: 15 * 60 * 1000 },
   /** Password change attempts (also an oracle for the current password). */
   passwordChange: { limit: 5, windowMs: 15 * 60 * 1000 },
   /** File uploads — bandwidth and storage cost. */

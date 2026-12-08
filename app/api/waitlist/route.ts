@@ -10,7 +10,7 @@ import { getWaitlist, joinWaitlist } from "@/lib/services/waitlist.service";
 import { handleServiceError, readJson } from "@/lib/security/errors";
 
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   /**
@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const roleError = requireRole(payload.role, ["patient"]);
