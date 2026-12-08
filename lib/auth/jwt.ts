@@ -34,6 +34,8 @@ export interface TokenPayload {
   email: string;
   role: string;
   clinicId?: string;
+  /** The user's session version when the token was made (lib/auth/sessionVersion.ts). */
+  sv: number;
 }
 
 // Sign to create new token with payload details
@@ -70,5 +72,7 @@ export function verifyToken(token: string): TokenPayload {
     role: decoded.role,
     clinicId:
       typeof decoded.clinicId === "string" ? decoded.clinicId : undefined,
+    // Tokens made before session versions existed count as version 0.
+    sv: typeof decoded.sv === "number" ? decoded.sv : 0,
   };
 }

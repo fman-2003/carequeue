@@ -61,7 +61,7 @@ describe("requireClinic", () => {
   it("denies a session with no clinic", () => {
     // Mongoose drops undefined keys from a filter, so an unguarded
     // clinic-scoped query would return every record in the collection.
-    const result = requireClinic({
+    const result = requireClinic({ sv: 0,
       userId: "u",
       email: "e@test",
       role: "admin",
@@ -71,7 +71,7 @@ describe("requireClinic", () => {
   });
 
   it("denies a clinicId that is not an ObjectId", () => {
-    const result = requireClinic({
+    const result = requireClinic({ sv: 0,
       userId: "u",
       email: "e@test",
       role: "admin",
@@ -81,7 +81,7 @@ describe("requireClinic", () => {
   });
 
   it("passes a valid clinic through", () => {
-    const result = requireClinic({
+    const result = requireClinic({ sv: 0,
       userId: "u",
       email: "e@test",
       role: "admin",
@@ -141,6 +141,7 @@ describe("JWT hardening", () => {
     userId: "652f1a2b3c4d5e6f70819200",
     email: "a@test",
     role: "patient",
+    sv: 0,
   };
 
   it("round-trips a token it signed", () => {

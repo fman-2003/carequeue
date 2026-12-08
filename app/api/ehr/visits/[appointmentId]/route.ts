@@ -15,7 +15,7 @@ import { handleServiceError, readJson } from "@/lib/security/errors";
 type Params = { params: Promise<{ appointmentId: string }> };
 
 export async function GET(req: NextRequest, { params }: Params) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const { appointmentId } = await params;
@@ -50,7 +50,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const roleError = requireRole(payload.role, ["doctor"]);

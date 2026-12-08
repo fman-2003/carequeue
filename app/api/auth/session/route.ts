@@ -9,7 +9,7 @@ import { handleRouteError } from "@/lib/security/errors";
  * and returns just these fields; the token itself never reaches JavaScript.
  */
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   try {

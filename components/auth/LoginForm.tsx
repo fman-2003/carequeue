@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { AuthField, EMAIL, FormError, SubmitButton, useAuthPost } from "@/components/auth/parts";
 
 export function LoginForm() {
@@ -45,6 +46,11 @@ export function LoginForm() {
         onChange={(e) => set("password", e.target.value)}
         error={tried ? errors.password : ""}
       />
+      <p className="-mt-1 text-right">
+        <Link href="/forgot-password" className="text-[13.5px] font-medium text-primary underline-offset-4 hover:underline">
+          Forgot password?
+        </Link>
+      </p>
       <FormError message={error} />
       <SubmitButton ready={ready} loading={loading} loadingText="Signing in…">
         Sign in

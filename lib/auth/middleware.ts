@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { verifyToken, TokenPayload } from "@/lib/auth/jwt";
 import { SESSION_COOKIE } from "@/lib/auth/session";
+import { currentSessionVersion } from "@/lib/auth/sessionVersion";
 
 type AuthResult =
   | { payload: TokenPayload; error: null }
@@ -11,14 +12,16 @@ const unauthorized = (message: string) =>
   NextResponse.json({ error: message }, { status: 401 });
 
 /**
- * Reads the session from the httpOnly cookie and verifies it.
+ * Reads the session from the httpOnly cookie and verifies it: the
+ * signature and expiry, then that the account still exists and the
+ * session was not ended by a password reset or change (session version).
  *
  * The Authorization header is still accepted so non-browser callers
  * (integration tests, scripts) keep working, but browsers now
  * authenticate purely through the cookie — no token is exposed to
  * client-side JavaScript.
  */
-export function authenticate(req: NextRequest): AuthResult {
+export async function authenticate(req: NextRequest): Promise<AuthResult> {
   const cookieToken = req.cookies?.get?.(SESSION_COOKIE)?.value;
 
   let token = cookieToken;
@@ -34,11 +37,27 @@ export function authenticate(req: NextRequest): AuthResult {
     return { payload: null, error: unauthorized("Not authenticated") };
   }
 
+  let payload: TokenPayload;
   try {
-    return { payload: verifyToken(token), error: null };
+    payload = verifyToken(token);
   } catch {
     return { payload: null, error: unauthorized("Invalid or expired session") };
   }
+
+  try {
+    const version = await currentSessionVersion(payload.userId);
+    if (version === null || version !== payload.sv) {
+      return { payload: null, error: unauthorized("Your session has ended. Please sign in again.") };
+    }
+  } catch (err) {
+    console.error("[auth] session check failed:", err instanceof Error ? err.message : err);
+    return {
+      payload: null,
+      error: NextResponse.json({ error: "Service unavailable. Please try again." }, { status: 503 }),
+    };
+  }
+
+  return { payload, error: null };
 }
 
 /**

@@ -34,7 +34,7 @@ const updateProfileSchema = z
   });
 
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   try {
@@ -60,7 +60,7 @@ export async function PATCH(req: NextRequest) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   try {
@@ -142,6 +142,7 @@ export async function PATCH(req: NextRequest) {
         email: parsed.data.email,
         role: payload.role,
         clinicId: payload.clinicId,
+        sv: payload.sv,
       });
 
       return setSessionCookie(NextResponse.json({ user }), token);

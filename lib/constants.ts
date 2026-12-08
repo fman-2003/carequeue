@@ -11,6 +11,9 @@ export type UserRole = (typeof ROLES)[number];
 export const LANGUAGES = ["en", "yo"] as const;
 export type Language = (typeof LANGUAGES)[number];
 
+/** How long a password reset link works. */
+export const RESET_LINK_MINUTES = 30;
+
 /** A Nigerian mobile number: +234 or 0, then 70x/80x/81x/90x/91x and 8 digits. */
 export const NG_PHONE = /^(\+234|0)[789][01]\d{8}$/;
 

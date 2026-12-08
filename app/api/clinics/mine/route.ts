@@ -5,7 +5,7 @@ import Clinic from "@/lib/models/Clinic";
 import { handleServiceError } from "@/lib/security/errors";
 
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const roleError = requireRole(payload.role, ["admin"]);

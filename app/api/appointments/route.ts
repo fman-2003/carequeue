@@ -21,7 +21,7 @@ import { handleServiceError, readJson } from "@/lib/security/errors";
  * Returns one page: { items, page, limit, total, totalPages }.
  */
 export async function GET(req: NextRequest) {
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   // Staff lists are clinic-scoped. Patients see their own bookings at
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
-  const { payload, error } = authenticate(req);
+  const { payload, error } = await authenticate(req);
   if (error) return error;
 
   const roleError = requireRole(payload.role, ["doctor", "patient"]);

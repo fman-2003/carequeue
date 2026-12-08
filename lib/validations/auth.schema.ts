@@ -95,5 +95,18 @@ export const loginSchema = z.object({
     .max(MAX_PASSWORD_LENGTH),
 });
 
+export const forgotPasswordSchema = z.object({
+  email: z.email("Enter a valid email address").max(254).toLowerCase().trim(),
+});
+
+/** One message for every bad link (unknown, used or expired), so none can be told apart. */
+export const RESET_LINK_INVALID = "This reset link is invalid or has expired. Please request a new one.";
+
+export const resetPasswordSchema = z.object({
+  // The token is 32 random bytes in base64url, which is always 43 characters.
+  token: z.string().regex(/^[A-Za-z0-9_-]{43}$/, RESET_LINK_INVALID),
+  password: passwordSchema,
+});
+
 export type SignupInput = z.infer<typeof signupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
