@@ -7,6 +7,7 @@ import { motion } from "motion/react";
 import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { logout } from "@/lib/auth/getSession";
+import { Mark } from "@/components/layout/Mark";
 import type { SessionUser } from "@/lib/auth/types";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -31,18 +32,6 @@ const initials = (name: string) =>
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase())
     .join("") || "U";
-
-/** The dealt "arc" mark: an open C (care) with a dot (the patient in the queue). */
-function Mark() {
-  return (
-    <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
-      <svg viewBox="0 0 20 20" className="size-[18px]" fill="none">
-        <path d="M14.5 6A6 6 0 1 0 14.5 14" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-        <circle cx="15" cy="10" r="1.7" fill="currentColor" />
-      </svg>
-    </span>
-  );
-}
 
 function UserAvatar({ user, size = "size-8" }: { user: SessionUser; size?: string }) {
   return (

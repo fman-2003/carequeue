@@ -71,6 +71,15 @@
   --chart-5: #234f99;
   /* The "previous period" line: a quiet grey, so the current one leads. */
   --chart-muted: color-mix(in oklab, var(--p-ink) 35%, var(--card));
+
+  /*
+   * Landing grounds, mixed from the palette: a dark olive for the hero and
+   * cards, a near-black for the "how it works" band, and a pale sage for
+   * headlines on those dark grounds (7:1 or more on ground-deep).
+   */
+  --ground-deep: color-mix(in oklab, var(--p-accent) 38%, var(--p-ink));
+  --ground-night: color-mix(in oklab, var(--p-ink) 72%, black);
+  --glow: color-mix(in oklab, var(--p-accent) 18%, white);
 }
 
 @theme inline {
@@ -103,6 +112,9 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
   --color-chart-muted: var(--chart-muted);
+  --color-ground-deep: var(--ground-deep);
+  --color-ground-night: var(--ground-night);
+  --color-glow: var(--glow);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -142,48 +154,6 @@
   --shadow-card: 0 1px 2px color-mix(in oklab, var(--p-ink) 8%, transparent);
   --shadow-medium: 0 4px 24px color-mix(in oklab, var(--p-ink) 10%, transparent);
   --shadow-strong: 0 8px 40px color-mix(in oklab, var(--p-ink) 16%, transparent);
-
-  /*
-   * LEGACY: only the login, signup and landing pages still use these.
-   * Delete them with those pages' rebuild (Phases 8-9).
-   * The old blue "primary-50…900" scale and slate "neutral" scale, remade
-   * from the new palette so old pages already look like the new system.
-   */
-  --color-primary-50: color-mix(in oklab, var(--p-accent) 8%, white);
-  --color-primary-100: color-mix(in oklab, var(--p-accent) 16%, white);
-  --color-primary-200: color-mix(in oklab, var(--p-accent) 30%, white);
-  --color-primary-300: color-mix(in oklab, var(--p-accent) 50%, white);
-  --color-primary-400: color-mix(in oklab, var(--p-accent) 75%, white);
-  --color-primary-500: var(--p-accent);
-  --color-primary-600: color-mix(in oklab, var(--p-accent) 88%, black);
-  --color-primary-700: color-mix(in oklab, var(--p-accent) 76%, black);
-  --color-primary-800: color-mix(in oklab, var(--p-accent) 64%, black);
-  --color-primary-900: color-mix(in oklab, var(--p-accent) 52%, black);
-  --color-primary-light: var(--color-primary-50);
-  --color-primary-muted: var(--color-primary-100);
-  --color-primary-dark: var(--color-primary-700);
-  --color-neutral-50: color-mix(in oklab, var(--p-ink) 4%, white);
-  --color-neutral-100: color-mix(in oklab, var(--p-ink) 8%, white);
-  --color-neutral-200: color-mix(in oklab, var(--p-ink) 14%, white);
-  --color-neutral-300: color-mix(in oklab, var(--p-ink) 24%, white);
-  --color-neutral-400: color-mix(in oklab, var(--p-ink) 40%, white);
-  --color-neutral-500: color-mix(in oklab, var(--p-ink) 55%, white);
-  --color-neutral-600: color-mix(in oklab, var(--p-ink) 68%, white);
-  --color-neutral-700: color-mix(in oklab, var(--p-ink) 80%, white);
-  --color-neutral-800: color-mix(in oklab, var(--p-ink) 90%, white);
-  --color-neutral-900: var(--p-ink);
-  --shadow-primary: 0 4px 20px color-mix(in oklab, var(--p-accent) 30%, transparent);
-  --animate-bounce-soft: bounceSoft 0.5s ease-out;
-}
-
-@keyframes bounceSoft {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-6px);
-  }
 }
 
 @layer base {
@@ -215,6 +185,46 @@
     html {
       scroll-behavior: smooth;
     }
+  }
+}
+
+/*
+ * The landing's soft "sky": sage light pooling over the olive accent, the
+ * way the reference pages use a sky photograph. CSS only, so no download.
+ */
+@utility bg-meadow {
+  background:
+    radial-gradient(50% 40% at 18% 10%, color-mix(in oklab, var(--glow) 30%, transparent), transparent 70%),
+    radial-gradient(36% 30% at 84% 28%, color-mix(in oklab, var(--glow) 16%, transparent), transparent 70%),
+    linear-gradient(170deg, var(--p-accent) 0%, color-mix(in oklab, var(--p-accent) 60%, var(--ground-deep)) 45%, var(--ground-deep) 100%);
+}
+
+/*
+ * The soft band of colour across the top of the login and signup pages:
+ * sage on the left, light in the middle, warm stone on the right, fading
+ * into the page ground.
+ */
+@utility bg-wash {
+  background:
+    radial-gradient(48% 100% at 8% 0%, color-mix(in oklab, var(--p-accent) 52%, transparent), transparent 72%),
+    radial-gradient(38% 80% at 52% 0%, color-mix(in oklab, var(--glow) 95%, transparent), transparent 72%),
+    radial-gradient(44% 90% at 94% 0%, color-mix(in oklab, var(--p-accent) 24%, var(--p-muted) 14%), transparent 72%);
+  mask-image: linear-gradient(to bottom, black 25%, transparent);
+}
+
+/*
+ * A pulse running along an SVG line (the flow diagrams). The path needs
+ * pathLength="100" and a dash such as "12 88"; this moves the dash along it.
+ * Only when the visitor allows motion.
+ */
+@keyframes flow-dash {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+@utility animate-flow {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: flow-dash 2.8s linear infinite;
   }
 }
 

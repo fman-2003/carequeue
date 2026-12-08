@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LANGUAGES } from "@/lib/constants";
+import { LANGUAGES, NG_PHONE } from "@/lib/constants";
 
 /**
  * bcrypt silently ignores everything past 72 bytes, so a 200-character
@@ -51,10 +51,7 @@ export const signupSchema = z
     phone: z
       .string()
       .trim()
-      .regex(
-        /^(\+234|0)[789][01]\d{8}$/,
-        "Invalid phone number (Use nigerian format)",
-      )
+      .regex(NG_PHONE, "Invalid phone number (Use nigerian format)")
       .optional(),
     /**
      * `admin` here means "clinic owner registering their own clinic", and
