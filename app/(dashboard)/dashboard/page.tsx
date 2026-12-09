@@ -119,7 +119,7 @@ function AdminOverview() {
   const { data, error, isValidating } = useAnalytics<AdminAnalytics>(range);
 
   if (error && !data) return <LoadError message={error.message} />;
-  if (!data) return <OverviewSkeleton />;
+  if (!data || data.role !== "admin") return <OverviewSkeleton />;
 
   const refreshing = isValidating;
   return (
@@ -188,7 +188,7 @@ function DoctorOverview() {
   const { data, error, isValidating } = useAnalytics<DoctorAnalytics>(range);
 
   if (error && !data) return <LoadError message={error.message} />;
-  if (!data) return <OverviewSkeleton />;
+  if (!data || data.role !== "doctor") return <OverviewSkeleton />;
 
   const [bookings, noShow, slots] = staffCards(data.kpis);
   return (
@@ -241,7 +241,8 @@ function PatientOverview() {
   const doctor = me?.user?.preferredDoctorId;
 
   if (error && !data) return <LoadError message={error.message} />;
-  if (!data) return <OverviewSkeleton cards={3} />;
+  // Data from another role (an old cache entry) is not ours: wait for the fresh fetch.
+  if (!data || data.role !== "patient") return <OverviewSkeleton cards={3} />;
 
   const next = data.upcoming[0];
   return (

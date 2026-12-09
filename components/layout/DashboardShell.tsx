@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { motion } from "motion/react";
+import { useSWRConfig } from "swr";
 import { LogOut, Menu, PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { logout } from "@/lib/auth/getSession";
@@ -176,8 +177,12 @@ export function DashboardShell({ user, children }: { user: SessionUser; children
   const activeHref = activeItem(nav, pathname)?.href;
   const title = pageTitle(nav, pathname);
 
+  const { mutate } = useSWRConfig();
+
   const handleLogout = async () => {
     await logout(); // the cookie is httpOnly, so only the server can clear it
+    // Empty SWR's in-memory cache, so the next user never gets this one's data.
+    await mutate(() => true, undefined, { revalidate: false });
     router.replace("/login");
     router.refresh();
   };

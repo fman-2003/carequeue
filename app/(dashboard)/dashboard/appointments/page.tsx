@@ -282,7 +282,7 @@ function AppointmentsList() {
         {role !== "admin" && (
           <Button asChild className="w-full sm:w-auto">
             <Link href="/dashboard/appointments/new">
-              <CirclePlus /> {role === "patient" ? "Book a visit" : "Book a slot"}
+              <CirclePlus /> {role === "patient" ? "Book a visit" : "Book for patient"}
             </Link>
           </Button>
         )}
