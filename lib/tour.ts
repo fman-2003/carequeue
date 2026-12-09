@@ -80,7 +80,7 @@ export const TOURS = {
       {
         title: "Doctor Card",
         content:
-          "If you have a preferred doctor set, their contact info appears in the top left. Go to Settings to set or change your preferred doctor.",
+          "If you have a preferred doctor set, their contact info appears in the \"My doctor\" card. Go to Settings to set or change your preferred doctor.",
       },
     ],
     appointments: [
