@@ -1,43 +1,41 @@
 import Appointment from "@/lib/models/Appointment";
 import { connectDB } from "@/lib/db";
 import { ACTIVE_STATUSES } from "@/lib/constants";
-import { minutesToTime } from "./helper";
-import { addDays, lagosToday, slotTimes, timeToMinutes, weekday } from "./time";
+import { addDays, lagosToday, slotTimes } from "./time";
+import {
+  doctorSlots,
+  doctorWorksOn,
+  generateAllSlots,
+  isWorkingDay,
+  type ClinicHours,
+  type DoctorSchedule,
+} from "./schedule";
 
-export interface ClinicHours {
-  openingTime: string; // "08:00"
-  closingTime: string; // "17:00"
-  slotDurationMinutes: number; // 30
-  workingDays?: number[]; // 0 = Sunday
-}
+export { generateAllSlots, isWorkingDay, type ClinicHours, type DoctorSchedule };
+
+/** A doctor for slot look-ups. Without a schedule, the clinic's days and hours. */
+export type SlotDoctor = { id: string; schedule?: DoctorSchedule | null };
 
 /** How far ahead a booking can be made. */
 export const MAX_DAYS_AHEAD = 60;
 /** Slots starting sooner than this are no longer offered. */
 const MIN_NOTICE_MS = 15 * 60 * 1000;
 
-/** Every slot of a clinic day: ["08:00 - 08:30", "08:30 - 09:00", ...] */
-export function generateAllSlots({ openingTime, closingTime, slotDurationMinutes }: ClinicHours): string[] {
-  const slots: string[] = [];
-  const close = timeToMinutes(closingTime);
-  for (let start = timeToMinutes(openingTime); start + slotDurationMinutes <= close; start += slotDurationMinutes) {
-    slots.push(`${minutesToTime(start)} - ${minutesToTime(start + slotDurationMinutes)}`);
-  }
-  return slots;
-}
-
-export function isWorkingDay(ymd: string, workingDays: number[] = [1, 2, 3, 4, 5]): boolean {
-  return workingDays.includes(weekday(ymd));
-}
+const dayStart = (ymd: string) => slotTimes(ymd, "00:00 - 00:01").startsAt;
 
 /**
  * True when a slot could be booked right now, before checking whether
- * someone already has it: a working day, a real slot of this clinic, in
- * the future and not too far ahead.
+ * someone already has it: a day the clinic is open and the doctor works,
+ * a real slot inside the doctor's hours, in the future and not too far ahead.
  */
-export function isBookableSlot(clinic: ClinicHours, ymd: string, timeSlot: string, now = Date.now()) {
-  if (!isWorkingDay(ymd, clinic.workingDays)) return false;
-  if (!generateAllSlots(clinic).includes(timeSlot)) return false;
+export function isBookableSlot(
+  clinic: ClinicHours,
+  ymd: string,
+  timeSlot: string,
+  { now = Date.now(), schedule }: { now?: number; schedule?: DoctorSchedule | null } = {},
+) {
+  if (!doctorWorksOn(ymd, clinic, schedule)) return false;
+  if (!doctorSlots(clinic, schedule).includes(timeSlot)) return false;
   if (ymd > addDays(lagosToday(new Date(now)), MAX_DAYS_AHEAD)) return false;
   return slotTimes(ymd, timeSlot).startsAt.getTime() > now + MIN_NOTICE_MS;
 }
@@ -46,18 +44,18 @@ export function isBookableSlot(clinic: ClinicHours, ymd: string, timeSlot: strin
  * Free slots for several doctors over a range of days, with ONE query.
  * A slot is taken by any pending or confirmed booking (the same rule the
  * booking itself and the unique index use), and slots that have already
- * started are left out.
+ * started are left out. Each doctor only gets slots inside their own hours.
  * Returns { doctorId: { "YYYY-MM-DD": ["08:00 - 08:30", ...] } }.
  */
 export async function getFreeSlots({
   clinic,
-  doctorIds,
+  doctors,
   from,
   to,
   now = Date.now(),
 }: {
   clinic: ClinicHours;
-  doctorIds: string[];
+  doctors: SlotDoctor[];
   from: string;
   to: string;
   now?: number;
@@ -65,45 +63,60 @@ export async function getFreeSlots({
   await connectDB();
 
   const booked = await Appointment.find({
-    doctorId: { $in: doctorIds },
+    doctorId: { $in: doctors.map((d) => d.id) },
     status: { $in: ACTIVE_STATUSES },
-    startsAt: { $gte: slotTimes(from, "00:00 - 00:01").startsAt, $lt: slotTimes(addDays(to, 1), "00:00 - 00:01").startsAt },
+    startsAt: { $gte: dayStart(from), $lt: dayStart(addDays(to, 1)) },
   })
     .select("doctorId startsAt")
     .lean<{ doctorId: unknown; startsAt: Date }[]>();
 
   const taken = new Set(booked.map((b) => `${b.doctorId}|${b.startsAt.getTime()}`));
-  const daySlots = generateAllSlots(clinic);
   const result: Record<string, Record<string, string[]>> = {};
 
-  for (const doctorId of doctorIds) {
-    result[doctorId] = {};
+  for (const doctor of doctors) {
+    const daySlots = doctorSlots(clinic, doctor.schedule);
+    result[doctor.id] = {};
     for (let day = from; day <= to; day = addDays(day, 1)) {
-      if (!isWorkingDay(day, clinic.workingDays)) continue;
+      if (!doctorWorksOn(day, clinic, doctor.schedule)) continue;
       const free = daySlots.filter((slot) => {
         const start = slotTimes(day, slot).startsAt.getTime();
-        return start > now + MIN_NOTICE_MS && !taken.has(`${doctorId}|${start}`);
+        return start > now + MIN_NOTICE_MS && !taken.has(`${doctor.id}|${start}`);
       });
-      if (free.length) result[doctorId][day] = free;
+      if (free.length) result[doctor.id][day] = free;
     }
   }
   return result;
 }
 
+/** Per day, the slots where at least one of the doctors is free. */
+function anyDoctorFree(free: Record<string, Record<string, string[]>>): Record<string, string[]> {
+  const byDay: Record<string, Set<string>> = {};
+  for (const days of Object.values(free)) {
+    for (const [day, slots] of Object.entries(days)) {
+      byDay[day] ??= new Set();
+      for (const slot of slots) byDay[day].add(slot);
+    }
+  }
+  // Slot strings are zero-padded, so text order is time order.
+  return Object.fromEntries(Object.entries(byDay).map(([day, slots]) => [day, [...slots].sort()]));
+}
+
 /**
- * The booking calendar: for one doctor, how many slots are still free on
- * each day from `from`, never past the booking limit. One query.
- * Returns [{ date, open, free }]; `open` is false on days the clinic is shut.
+ * The booking calendar: how many slots are still free on each day from
+ * `from`, never past the booking limit. One query. With several doctors
+ * ("any available doctor"), a slot counts when one of them is free.
+ * Returns [{ date, open, off, free }]: `open` is false on days the clinic
+ * is shut, `off` is true when it is open but none of the doctors work.
  */
 export async function getDaySummary({
   clinic,
-  doctorId,
+  doctors,
   from,
   days,
   now = Date.now(),
 }: {
   clinic: ClinicHours;
-  doctorId: string;
+  doctors: SlotDoctor[];
   from: string;
   days: number;
   now?: number;
@@ -114,16 +127,26 @@ export async function getDaySummary({
   const end = [addDays(start, days - 1), lastBookable].sort()[0];
   if (start > end) return { days: [], lastBookable };
 
-  const free = (await getFreeSlots({ clinic, doctorIds: [doctorId], from: start, to: end, now }))[doctorId];
+  const free = anyDoctorFree(await getFreeSlots({ clinic, doctors, from: start, to: end, now }));
   const summary = [];
   for (let date = start; date <= end; date = addDays(date, 1)) {
-    summary.push({ date, open: isWorkingDay(date, clinic.workingDays), free: free[date]?.length ?? 0 });
+    const open = isWorkingDay(date, clinic.workingDays);
+    const working = doctors.some((d) => doctorWorksOn(date, clinic, d.schedule));
+    summary.push({ date, open, off: open && !working, free: free[date]?.length ?? 0 });
   }
   return { days: summary, lastBookable };
 }
 
-/** One doctor, one day, every slot with a flag. Used by the booking form. */
-export async function getAvailableSlots({ clinic, doctorId, date }: { clinic: ClinicHours; doctorId: string; date: string }) {
-  const free = new Set((await getFreeSlots({ clinic, doctorIds: [doctorId], from: date, to: date }))[doctorId][date] ?? []);
-  return generateAllSlots(clinic).map((timeSlot) => ({ timeSlot, available: free.has(timeSlot) }));
+/**
+ * One day, every slot the doctors work, with a flag for free ones. Used by
+ * the booking form. With several doctors, a slot is free when one of them is.
+ */
+export async function getAvailableSlots({ clinic, doctors, date }: { clinic: ClinicHours; doctors: SlotDoctor[]; date: string }) {
+  const free = new Set(anyDoctorFree(await getFreeSlots({ clinic, doctors, from: date, to: date }))[date] ?? []);
+  const worked = new Set(
+    doctors.filter((d) => doctorWorksOn(date, clinic, d.schedule)).flatMap((d) => doctorSlots(clinic, d.schedule)),
+  );
+  return generateAllSlots(clinic)
+    .filter((timeSlot) => worked.has(timeSlot))
+    .map((timeSlot) => ({ timeSlot, available: free.has(timeSlot) }));
 }

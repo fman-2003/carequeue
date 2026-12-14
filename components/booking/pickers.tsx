@@ -9,7 +9,8 @@ import { Skeleton } from "@/components/ui/skeleton";
  * choice) and screen readers; the visible tile is its label.
  */
 
-export type DaySummary = { date: string; open: boolean; free: number };
+/** `off`: the clinic is open but the chosen doctor does not work that day. */
+export type DaySummary = { date: string; open: boolean; off?: boolean; free: number };
 export type SlotOption = { timeSlot: string; available: boolean };
 
 const dayFormat = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-NG", { ...options, timeZone: "UTC" });
@@ -89,7 +90,7 @@ export function DayStrip({
     <div role="radiogroup" aria-label="Day" className="grid grid-cols-4 gap-2 sm:grid-cols-7">
       {days.map((d) => {
         const date = asDate(d.date);
-        const note = !d.open ? "Closed" : d.free === 0 ? "Full" : `${d.free} free`;
+        const note = !d.open ? "Closed" : d.off ? "Doctor off" : d.free === 0 ? "Full" : `${d.free} free`;
         const checked = value === d.date;
         return (
           <Tile
@@ -97,7 +98,7 @@ export function DayStrip({
             name="day"
             value={d.date}
             checked={checked}
-            disabled={!d.open || d.free === 0}
+            disabled={!d.open || !!d.off || d.free === 0}
             label={`${FULL_DAY.format(date)}, ${note}`}
             onChange={onChange}
             className="h-[4.5rem] gap-0.5"
@@ -107,7 +108,7 @@ export function DayStrip({
               {date.getUTCDate()}
               {date.getUTCDate() === 1 && <span className="ml-0.5 text-xs">{MONTH.format(date)}</span>}
             </span>
-            <span className={cn("text-[11px]", !checked && d.open && d.free > 0 && "text-success-text")}>{note}</span>
+            <span className={cn("text-[11px]", !checked && d.open && !d.off && d.free > 0 && "text-success-text")}>{note}</span>
           </Tile>
         );
       })}

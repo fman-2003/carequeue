@@ -6,9 +6,12 @@ import Appointment from "@/lib/models/Appointment";
 import ChatSession from "@/lib/models/ChatSession";
 import Clinic from "@/lib/models/Clinic";
 import ClinicTransfer from "@/lib/models/ClinicTransfer";
+import DoctorRequest from "@/lib/models/DoctorRequest";
+import InboundMessage from "@/lib/models/InboundMessage";
 import InviteCode from "@/lib/models/InviteCode";
 import MedicalDocument from "@/lib/models/MedicalDocument";
 import MedicalProfile from "@/lib/models/MedicalProfile";
+import Notification from "@/lib/models/Notification";
 import PredictionModel from "@/lib/models/PredictionModel";
 import RecordAccessLog from "@/lib/models/RecordAccessLog";
 import User from "@/lib/models/User";
@@ -20,9 +23,12 @@ export const ALL_MODELS = [
   ChatSession,
   Clinic,
   ClinicTransfer,
+  DoctorRequest,
+  InboundMessage,
   InviteCode,
   MedicalDocument,
   MedicalProfile,
+  Notification,
   PredictionModel,
   RecordAccessLog,
   User,

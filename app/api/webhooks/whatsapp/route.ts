@@ -1,96 +1,79 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  handleIncomingWhatsApp,
-  handleButtonPayload,
-} from "@/lib/services/webhook.service";
-import { validateTwilioSignature } from "@/lib/utils/helper";
 import { enforceRateLimit } from "@/lib/security/rateLimit";
+import { safeCompare } from "@/lib/security/secrets";
+import { parseWebhook, verifyMetaSignature } from "@/lib/notifications/whatsapp-webhook";
+import { webhookSettings } from "@/lib/notifications/whatsapp";
+import { handleWhatsAppEvents } from "@/lib/services/webhook.service";
+import { sweepSoon } from "@/lib/services/sweep.service";
+import { runInBackground } from "@/lib/utils/background";
 
-/** Twilio expects 200 + TwiML; replies are sent through the API instead. */
-const TWIML_OK = () =>
-  new NextResponse(
-    `<?xml version="1.0" encoding="UTF-8"?><Response></Response>`,
-    { status: 200, headers: { "Content-Type": "text/xml" } },
-  );
+/**
+ * Meta's WhatsApp Cloud API calls this URL with messages people send us,
+ * button taps, and delivery news about messages we sent.
+ */
+
+/** Meta's calls are small. Anything bigger is refused. */
+const MAX_BODY_BYTES = 256 * 1024;
+/** Meta sends a number; anything else is refused, so nothing odd is echoed back. */
+const CHALLENGE = /^[A-Za-z0-9_-]{1,200}$/;
+
+/**
+ * Meta's one-time check that we own this URL: it sends back the verify
+ * token we typed in the Meta dashboard, and we answer with its challenge.
+ */
+export function GET(req: NextRequest) {
+  const params = req.nextUrl.searchParams;
+  const token = webhookSettings().verifyToken;
+  const challenge = params.get("hub.challenge") ?? "";
+
+  if (
+    token &&
+    params.get("hub.mode") === "subscribe" &&
+    safeCompare(params.get("hub.verify_token") ?? "", token) &&
+    CHALLENGE.test(challenge)
+  ) {
+    return new NextResponse(challenge, {
+      status: 200,
+      headers: { "Content-Type": "text/plain", "X-Content-Type-Options": "nosniff" },
+    });
+  }
+  return new NextResponse("Forbidden", { status: 403 });
+}
 
 export async function POST(req: NextRequest) {
-  try {
-    // Bounds the work an unauthenticated caller can trigger before the
-    // signature is even checked.
-    const limited = enforceRateLimit(req, "twilio-webhook", {
-      limit: 120,
-      windowMs: 60_000,
-    });
-    if (limited) return limited;
+  // Bounds the work an unsigned caller can cause before the signature is checked.
+  const limited = enforceRateLimit(req, "whatsapp-webhook", { limit: 600, windowMs: 60_000 });
+  if (limited) return limited;
 
-    const rawBody = await req.text();
-
-    /**
-     * The signature check ran in production only.
-     *
-     * This endpoint confirms and cancels real appointments purely on the
-     * strength of a phone number in the request body, so with the check
-     * skipped anyone who knows the URL can cancel any patient's
-     * appointment by posting a form. Any environment that has a Twilio
-     * auth token configured now verifies; only a local setup with no
-     * token skips it, and that is stated in the log.
-     */
-    const hasTwilioCredentials = Boolean(process.env.TWILIO_AUTH_TOKEN);
-
-    if (hasTwilioCredentials) {
-      if (!validateTwilioSignature(req, rawBody)) {
-        return NextResponse.json(
-          { error: "Invalid signature" },
-          { status: 403 },
-        );
-      }
-    } else if (process.env.NODE_ENV === "production") {
-      console.error(
-        "[webhooks/whatsapp] TWILIO_AUTH_TOKEN missing — refusing unverified webhook",
-      );
-      return NextResponse.json({ error: "Invalid signature" }, { status: 403 });
-    } else {
-      console.warn(
-        "[webhooks/whatsapp] no TWILIO_AUTH_TOKEN — signature check skipped (development only)",
-      );
-    }
-
-    const params = new URLSearchParams(rawBody);
-
-    /**
-     * Key fields Twilio sends:
-     * From → sender's WhatsApp number e.g. "whatsapp:+2348012345678"
-     * Body → the message text e.g. "ACCEPT"
-     */
-    const from = params.get("From") || "";
-    const body = params.get("Body") || "";
-    const buttonPayload = params.get("ButtonPayload") || "";
-
-    // Bound the inputs before they reach a database lookup.
-    const phone = from.replace("whatsapp:", "").trim().slice(0, 20);
-
-    if (!phone) return TWIML_OK();
-
-    if (buttonPayload) {
-      await handleButtonPayload({
-        phone,
-        payload: buttonPayload.slice(0, 200),
-      });
-    } else {
-      const command = body
-        .trim()
-        .toUpperCase()
-        .split(/\s+/)[0]
-        .replace(/[^A-Z]/g, "")
-        .slice(0, 20);
-      await handleIncomingWhatsApp({ phone, command });
-    }
-
-    return TWIML_OK();
-  } catch (err) {
-    console.error("[webhooks/whatsapp]", err);
-    // Still 200: Twilio retries on error responses, and a retry storm on
-    // a handler that mutates appointments is worse than a dropped message.
-    return TWIML_OK();
+  // No secret, no way to tell Meta from anyone else: refuse in every environment.
+  const { appSecret: secret, phoneNumberId } = webhookSettings();
+  if (!secret) {
+    console.error("[webhooks/whatsapp] WHATSAPP_APP_SECRET is not set, so calls cannot be checked");
+    return NextResponse.json({ error: "Invalid signature" }, { status: 403 });
   }
+
+  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: "Too large" }, { status: 413 });
+  }
+  // The exact bytes Meta signed: parsing first and signing the re-written JSON would not match.
+  const raw = Buffer.from(await req.arrayBuffer());
+  if (raw.length > MAX_BODY_BYTES) return NextResponse.json({ error: "Too large" }, { status: 413 });
+
+  if (!verifyMetaSignature(raw, req.headers.get("x-hub-signature-256"), secret)) {
+    return NextResponse.json({ error: "Invalid signature" }, { status: 403 });
+  }
+
+  let body: unknown;
+  try {
+    body = JSON.parse(raw.toString("utf8"));
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  const events = parseWebhook(body, phoneNumberId);
+  // Answer at once and work after: Meta retries a slow or failed call for
+  // days. Repeats are skipped by message id (webhook.service).
+  if (events.length) runInBackground("whatsapp-webhook", () => handleWhatsAppEvents(events));
+  sweepSoon();
+  return NextResponse.json({ ok: true });
 }

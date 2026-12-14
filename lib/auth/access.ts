@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
 import Appointment from "@/lib/models/Appointment";
@@ -9,14 +10,18 @@ import { isValidObjectId } from "@/lib/auth/middleware";
 /**
  * Who can see which patient data. Minimum necessary access:
  *   - a patient reaches their own records, and nothing else;
- *   - a doctor reaches a patient only while that patient's CURRENT clinic
- *     is the doctor's clinic. Then the doctor sees the patient's whole
- *     history, from every clinic, because records follow the patient;
+ *   - a doctor reaches a patient's records only while the patient is at
+ *     the doctor's clinic AND has this doctor as their preferred doctor,
+ *     or has no preferred doctor (then every doctor there may help them,
+ *     which the patient is told when they choose that). The doctor then
+ *     sees the patient's whole history, because records follow the patient;
+ *   - a doctor always keeps the notes of visits they ran themselves, while
+ *     the patient is at their clinic (authorizeAppointment);
  *   - an admin runs scheduling and sees no clinical content at all;
  *   - after a patient moves clinic, the old clinic keeps its appointment
  *     rows (with the name masked) but loses all record access.
- * The clinic is always checked live in the database, never trusted from
- * the request.
+ * The clinic and doctor are always checked live in the database, never
+ * trusted from the request.
  */
 
 type AccessResult =
@@ -28,11 +33,31 @@ const deny = (message: string, status: number): AccessResult => ({
   error: NextResponse.json({ error: message }, { status }),
 });
 
+/**
+ * An id as text, from text or from an ObjectId (what documents read from
+ * the database hold). Anything else, such as `{ $ne: null }`, is refused.
+ */
+function idText(value: unknown): string | null {
+  return mongoose.isObjectIdOrHexString(value) ? String(value) : null;
+}
+
 /** True while the patient is registered at this clinic right now. */
 export async function isPatientAtClinic(patientId: unknown, clinicId: string | undefined) {
-  if (!clinicId || !isValidObjectId(patientId)) return false;
+  const id = idText(patientId);
+  if (!clinicId || !id) return false;
   await connectDB();
-  return Boolean(await User.exists({ _id: patientId, role: "patient", clinicId }));
+  return Boolean(await User.exists({ _id: id, role: "patient", clinicId }));
+}
+
+/**
+ * True when this doctor may open the patient's records: the patient is at
+ * the doctor's clinic and chose this doctor, or chose no doctor.
+ */
+export async function canDoctorSeePatient(doctorId: string, clinicId: string | undefined, patientId: unknown) {
+  const id = idText(patientId);
+  if (!clinicId || !id) return false;
+  await connectDB();
+  return Boolean(await User.exists({ _id: id, role: "patient", clinicId, preferredDoctorId: { $in: [doctorId, null] } }));
 }
 
 /**
@@ -85,8 +110,8 @@ export async function resolvePatientAccess(
 
   // One response for "no such patient" and "not your patient", so the
   // endpoint cannot be used to test whether an id exists.
-  if (!(await isPatientAtClinic(requested, payload.clinicId))) {
-    return deny("Patient not found or not in your clinic", 404);
+  if (!(await canDoctorSeePatient(payload.userId, payload.clinicId, requested))) {
+    return deny("Patient not found or not one of your patients", 404);
   }
 
   if (resource) logRecordAccess(payload, requested, resource);

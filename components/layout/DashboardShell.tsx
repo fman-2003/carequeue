@@ -16,6 +16,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SPRING_SNAPPY } from "@/components/motion/springs";
 import AISchedulingPanel from "@/components/layout/AISchedulingPanel";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { SessionProvider } from "./SessionProvider";
 import { NAV, ROLE_LABELS, activeItem, pageTitle, type NavGroup } from "./nav";
 
@@ -23,7 +24,8 @@ import { NAV, ROLE_LABELS, activeItem, pageTitle, type NavGroup } from "./nav";
  * The dashboard frame. Adapted from the 21st.dev "Dashboard Shell" (id 43212):
  * its collapsible rail, phone drawer, breadcrumb header and grouped nav, with
  * the demo data, search box, notifications and quota meter taken out, its own
- * kit swapped for our shadcn parts, and its colours for our tokens.
+ * kit swapped for our shadcn parts, and its colours for our tokens. The bell
+ * is our own (components/notifications).
  */
 
 const initials = (name: string) =>
@@ -245,6 +247,7 @@ export function DashboardShell({ user, children }: { user: SessionUser; children
             </nav>
             <div className="ml-auto flex items-center gap-1">
               {user.role === "patient" && <AISchedulingPanel />}
+              {(user.role === "patient" || user.role === "doctor") && <NotificationBell />}
               <Button variant="ghost" size="icon" asChild>
                 <Link href="/dashboard/settings" aria-label="Settings">
                   <Settings />

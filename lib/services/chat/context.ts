@@ -5,14 +5,15 @@ import User from "@/lib/models/User";
 import type { IChatContext, ISlotRef } from "@/lib/models/ChatSession";
 import { ACTIVE_STATUSES, type Language } from "@/lib/constants";
 import { getFreeSlots } from "@/lib/utils/generateSlots";
+import { DAY_NAMES, describeHours, type DoctorSchedule } from "@/lib/utils/schedule";
 import { addDays, formatDay, lagosToday } from "@/lib/utils/time";
+import { oneLine } from "@/lib/utils/text";
 import { AppError } from "@/lib/security/errors";
 
 /** Days of free slots the model sees, today included. */
 const DAYS = 14;
 /** Upper bound on listed slots, so a big clinic cannot blow up the prompt. */
 const MAX_SLOTS = 800;
-const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const LANGUAGE_NAMES: Record<Language, string> = { en: "English", yo: "Yoruba" };
 
 type ClinicRow = {
@@ -30,20 +31,20 @@ type Patient = {
   name: string;
   clinicId?: mongoose.Types.ObjectId | null;
   preferredDoctorId?: mongoose.Types.ObjectId | null;
+  /** A request for a new doctor is waiting, so booking is paused. */
+  requestPending?: boolean;
 };
+type DoctorRow = { _id: mongoose.Types.ObjectId; name: string; schedule?: DoctorSchedule | null };
 
 /** The context is rebuilt when any of these change. */
 export const contextKey = (patient: Patient, language: Language) =>
-  `${patient.clinicId}|${patient.preferredDoctorId ?? ""}|${language}`;
+  `${patient.clinicId}|${patient.preferredDoctorId ?? ""}|${patient.requestPending ? "paused" : ""}|${language}`;
 
 /** "Thu 03 Dec" (the day is a calendar day, so it is read in UTC). */
 const shortDay = (ymd: string) => formatDay(ymd).replace(",", "").slice(0, -5);
 const startTime = (timeSlot: string) => timeSlot.slice(0, 5);
-/**
- * Names come from profiles people edit. One short line only, so a name
- * cannot fake a new line of the prompt (for example "FREE SLOTS: ...").
- */
-const oneLine = (name: string) => name.replace(/\s+/g, " ").trim().slice(0, 60);
+// Names come from profiles people edit. oneLine keeps each to one short
+// line, so a name cannot fake a new line of the prompt ("FREE SLOTS: ...").
 
 /**
  * Builds the per-patient part of the prompt: today's date, the patient's
@@ -57,7 +58,7 @@ export async function buildChatContext(patient: Patient, language: Language, now
 
   const [clinic, doctors, bookings] = await Promise.all([
     Clinic.findById(clinicId).select("name openingTime closingTime slotDurationMinutes workingDays isActive").lean<ClinicRow>(),
-    User.find({ clinicId, role: "doctor" }).select("name").sort({ name: 1 }).lean<{ _id: mongoose.Types.ObjectId; name: string }[]>(),
+    User.find({ clinicId, role: "doctor" }).select("name schedule").sort({ name: 1 }).lean<DoctorRow[]>(),
     Appointment.find({ patientId: patient._id, status: { $in: ACTIVE_STATUSES }, startsAt: { $gte: now } })
       .sort({ startsAt: 1 })
       .limit(5)
@@ -67,18 +68,21 @@ export async function buildChatContext(patient: Patient, language: Language, now
   ]);
   if (!clinic?.isActive) throw new AppError("Your clinic is not taking bookings right now.", 409);
 
-  // A preferred doctor narrows the list (continuity of care), if they still work here.
+  // A patient with a preferred doctor books only with that doctor.
   const preferred = doctors.find((d) => String(d._id) === String(patient.preferredDoctorId));
   const listed = preferred ? [preferred] : doctors;
 
   const today = lagosToday(now);
-  const free = await getFreeSlots({
-    clinic,
-    doctorIds: listed.map((d) => String(d._id)),
-    from: today,
-    to: addDays(today, DAYS - 1),
-    now: now.getTime(),
-  });
+  // While a doctor request waits, booking is paused: there is nothing to offer.
+  const free = patient.requestPending
+    ? {}
+    : await getFreeSlots({
+        clinic,
+        doctors: listed.map((d) => ({ id: String(d._id), schedule: d.schedule ?? null })),
+        from: today,
+        to: addDays(today, DAYS - 1),
+        now: now.getTime(),
+      });
 
   // Day by day, doctor by doctor, so a cap cuts off the far days, not a doctor.
   const slots: ISlotRef[] = [];
@@ -121,7 +125,11 @@ export async function buildChatContext(patient: Patient, language: Language, now
     `REPLY LANGUAGE: ${LANGUAGE_NAMES[language]}`,
     `PATIENT FIRST NAME: ${oneLine(patient.name).split(" ")[0]}`,
     `CLINIC: ${oneLine(clinic.name)}, open ${(clinic.workingDays ?? [1, 2, 3, 4, 5]).map((d) => DAY_NAMES[d]).join(" ")}, ${clinic.openingTime} to ${clinic.closingTime}, ${clinic.slotDurationMinutes}-minute slots`,
-    `PREFERRED DOCTOR: ${preferred ? `${oneLine(preferred.name)} (FREE SLOTS lists only this doctor)` : "none"}`,
+    `PREFERRED DOCTOR: ${
+      preferred
+        ? `${oneLine(preferred.name)}, works ${describeHours(clinic, preferred.schedule)} (FREE SLOTS lists only this doctor)`
+        : "none (the patient may book with any doctor below)"
+    }`,
     `ACTIVE BOOKINGS: ${
       bookings.length
         ? bookings.map((b) => `${shortDay(b.date.toISOString().slice(0, 10))} ${startTime(b.timeSlot)} with ${oneLine(b.doctorId?.name ?? "a doctor")} (${b.status})`).join("; ")
@@ -129,7 +137,11 @@ export async function buildChatContext(patient: Patient, language: Language, now
     }`,
     "",
     `FREE SLOTS (next ${DAYS} days)`,
-    ...(lines.length ? lines : ["none: nothing is free in this period. Suggest the waitlist on the Waitlist page."]),
+    ...(patient.requestPending
+      ? ["none: booking is paused while the patient's request for a new doctor waits for an answer. They can withdraw the request in Settings to book now."]
+      : lines.length
+        ? lines
+        : ["none: nothing is free in this period. Suggest the waitlist on the Waitlist page."]),
     ...(cutAt ? [`(The list stops before ${shortDay(cutAt)}. Later days have slots too: ask the patient to use the Book page for those.)`] : []),
   ].join("\n");
 

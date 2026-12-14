@@ -3,6 +3,7 @@ import mongoose, { Schema, Document } from "mongoose";
 import bcrypt from "bcryptjs";
 
 import { LANGUAGES, ROLES, type Language, type UserRole } from "@/lib/constants";
+import type { DoctorSchedule } from "@/lib/utils/schedule";
 
 export { LANGUAGES, ROLES, type Language, type UserRole };
 
@@ -21,6 +22,10 @@ export interface IUser extends Document {
   profilePicture?: string;
   preferredLanguage: Language;
   phone?: string;
+  /** Set by replying STOP on WhatsApp. App notifications still arrive. */
+  whatsappOptOut: boolean;
+  /** Doctors only. Empty means the clinic's full days and hours. */
+  schedule?: DoctorSchedule | null;
   isVerified: boolean;
   sessionVersion: number;
   passwordResetHash?: string;
@@ -75,6 +80,23 @@ const UserSchema = new Schema<IUser>(
      * format-validated on both signup and profile update.
      */
     phone: { type: String, unique: true, sparse: true, trim: true },
+    whatsappOptOut: { type: Boolean, default: false },
+    /**
+     * A doctor's own working days and hours, always inside the clinic's
+     * (checked when saved, see /api/doctors/schedule). Patients can only
+     * book a doctor inside these.
+     */
+    schedule: {
+      type: new Schema(
+        {
+          workingDays: { type: [Number], required: true },
+          startTime: { type: String, required: true },
+          endTime: { type: String, required: true },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
     isVerified: { type: Boolean, default: false },
     /**
      * Copied into every session token. Raising it (password reset or

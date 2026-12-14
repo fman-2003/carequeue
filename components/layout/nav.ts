@@ -1,5 +1,6 @@
 import {
   Bandage,
+  Bell,
   CalendarDays,
   CirclePlus,
   ClipboardList,
@@ -17,6 +18,7 @@ export type NavGroup = { label?: string; items: NavItem[] };
 
 const OVERVIEW: NavItem = { href: "/dashboard", label: "Overview", icon: LayoutDashboard };
 const APPOINTMENTS: NavItem = { href: "/dashboard/appointments", label: "Appointments", icon: CalendarDays };
+const NOTIFICATIONS: NavItem = { href: "/dashboard/notifications", label: "Notifications", icon: Bell };
 const ACCOUNT: NavGroup = {
   label: "Account",
   items: [
@@ -42,6 +44,7 @@ export const NAV: Record<string, NavGroup[]> = {
     {
       items: [
         OVERVIEW,
+        NOTIFICATIONS,
         APPOINTMENTS,
         { href: "/dashboard/appointments/new", label: "Book a slot", icon: CirclePlus },
         { href: "/dashboard/my-patients", label: "My patients", icon: Users },
@@ -53,6 +56,7 @@ export const NAV: Record<string, NavGroup[]> = {
     {
       items: [
         OVERVIEW,
+        NOTIFICATIONS,
         APPOINTMENTS,
         { href: "/dashboard/appointments/new", label: "Book a visit", icon: CirclePlus },
         { href: "/dashboard/waitlist", label: "Waitlist", icon: ClipboardList },

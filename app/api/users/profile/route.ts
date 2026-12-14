@@ -10,6 +10,7 @@ import { uploadAvatar } from "@/lib/services/storage.service";
 import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { handleServiceError, readJson } from "@/lib/security/errors";
 import { LANGUAGES, NG_PHONE } from "@/lib/constants";
+import { toE164 } from "@/lib/utils/phone";
 
 const updateProfileSchema = z
   .object({
@@ -26,6 +27,8 @@ const updateProfileSchema = z
       .string()
       .trim()
       .regex(NG_PHONE, "Invalid phone number (Use nigerian format)")
+      // Saved as "+234...", the form WhatsApp and the webhook use.
+      .transform(toE164)
       .optional(),
     preferredLanguage: z.enum(LANGUAGES).optional(),
   })

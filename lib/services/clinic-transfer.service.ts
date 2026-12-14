@@ -4,8 +4,10 @@ import User from "@/lib/models/User";
 import Clinic from "@/lib/models/Clinic";
 import Appointment from "@/lib/models/Appointment";
 import ClinicTransfer from "@/lib/models/ClinicTransfer";
+import DoctorRequest from "@/lib/models/DoctorRequest";
 import { AppError } from "@/lib/security/errors";
 import { afterStatusChange, type AppointmentLike } from "@/lib/services/appointment-events";
+import { closeNotifications } from "@/lib/services/notification.service";
 import { runInBackground } from "@/lib/utils/background";
 import { ACTIVE_STATUSES, TRANSFER_RULES } from "@/lib/constants";
 import type { ClinicTransferInput } from "@/lib/validations/clinic-transfer.schema";
@@ -16,7 +18,9 @@ import type { ClinicTransferInput } from "@/lib/validations/clinic-transfer.sche
  *   - at most 2 changes in any 12 months, and 30 days between changes;
  *   - a reason, consent to share records, and the password again;
  *   - not while a visit is less than 24 hours away;
- *   - other upcoming bookings are cancelled (the old clinic is told).
+ *   - other upcoming bookings are cancelled (the old clinic is told);
+ *   - a doctor request still waiting is cancelled: the patient starts at
+ *     the new clinic with no preferred doctor.
  * Everything is written in one transaction: all of it happens, or none.
  */
 
@@ -101,6 +105,7 @@ export async function transferClinic(patientId: string, input: ClinicTransferInp
 
   const now = new Date();
   let cancelled: AppointmentLike[] = [];
+  let withdrawnRequest: unknown = null;
 
   const session = await mongoose.startSession();
   try {
@@ -153,13 +158,24 @@ export async function transferClinic(patientId: string, input: ClinicTransferInp
         { session },
       );
 
+      const waiting = await DoctorRequest.findOneAndUpdate(
+        { patientId, status: "pending" },
+        { $set: { status: "cancelled", respondedAt: now, via: "system" } },
+        { session },
+      );
+
       cancelled = upcoming;
+      withdrawnRequest = waiting?._id ?? null;
     });
   } finally {
     await session.endSession();
   }
 
-  // After the commit: tell both sides and offer the freed slots.
+  // After the commit: buttons about the old visits and request stop
+  // working, both sides are told, and the freed slots are offered.
+  const byPatient = { actorId: patientId, actorRole: "patient", via: "app" as const };
+  await closeNotifications(cancelled.map((a) => a._id), { action: "CANCEL", ...byPatient });
+  await closeNotifications(withdrawnRequest, { action: "WITHDRAW", ...byPatient });
   for (const appt of cancelled) {
     runInBackground("clinic-transfer", () => afterStatusChange({ ...appt, status: "cancelled" }, appt.status));
   }

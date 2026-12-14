@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import User from "@/lib/models/User";
 import Appointment from "@/lib/models/Appointment";
 import ClinicTransfer from "@/lib/models/ClinicTransfer";
+import DoctorRequest from "@/lib/models/DoctorRequest";
 import { createAppointment, getAppointmentForViewer } from "@/lib/services/appointment.service";
 import { getTransferStatus, transferClinic } from "@/lib/services/clinic-transfer.service";
 import { createClinic } from "@/lib/services/clinic.service";
@@ -29,11 +30,18 @@ describe("patient clinic change", () => {
 
   it("moves the patient, cancels upcoming visits and hands their records to the new clinic", async () => {
     const mover = world.patients[0];
-    const upcoming = await createAppointment(
+    const { appointment: upcoming } = await createAppointment(
       { patientId: mover.userId, clinicId: world.clinicA.id, doctorId: world.doctorA1.userId, date: workingDay(3), timeSlot: "10:00 - 10:30" },
       mover,
     );
     await User.updateOne({ _id: mover.userId }, { preferredDoctorId: world.doctorA1.userId });
+    // A request for another doctor, still waiting (straight in: the visit above would block it).
+    const waiting = await DoctorRequest.create({
+      patientId: mover.userId,
+      doctorId: world.doctorA2.userId,
+      clinicId: world.clinicA.id,
+      expiresAt: new Date(Date.now() + 3 * DAY_MS),
+    });
 
     expect(await statusOf(transferClinic(mover.userId, { ...input(), password: "not-the-password" }))).toBe(401);
 
@@ -45,6 +53,8 @@ describe("patient clinic change", () => {
     expect(user!.preferredDoctorId).toBeNull();
     expect((await Appointment.findById(upcoming._id).lean<{ status: string }>())!.status).toBe("cancelled");
     expect(await ClinicTransfer.countDocuments({ patientId: mover.userId })).toBe(1);
+    // The request ends with the move: no doctor at the old clinic can accept it.
+    expect((await DoctorRequest.findById(waiting._id).lean<{ status: string }>())!.status).toBe("cancelled");
 
     // Old clinic: no records, and the name is masked on its booking rows.
     expect((await resolvePatientAccess(asSession(world.doctorA1), mover.userId)).error?.status).toBe(404);

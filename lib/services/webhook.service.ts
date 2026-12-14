@@ -1,154 +1,150 @@
 import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
-import Waitlist from "@/lib/models/Waitlist";
-import Appointment from "@/lib/models/Appointment";
-import { sendWhatsAppMessage } from "@/lib/notifications/whatsapp";
-import { notificationTemplates } from "@/lib/notifications/templates";
-import { formatDay } from "@/lib/utils/time";
-import { respondToWaitlist } from "@/lib/services/waitlist.service";
-import { changeAppointmentStatus } from "@/lib/services/appointment.service";
-import { isPatientAtClinic } from "@/lib/auth/access";
-import { ACTIVE_STATUSES } from "@/lib/constants";
+import Notification from "@/lib/models/Notification";
+import InboundMessage from "@/lib/models/InboundMessage";
+import { sendList, sendText } from "@/lib/notifications/whatsapp";
+import { readPayload, type InboundEvent, type MessageEvent } from "@/lib/notifications/whatsapp-webhook";
+import { respondToNotification } from "@/lib/services/notification-actions";
+import { firstName, recordWhatsAppStatus } from "@/lib/services/notification.service";
+import { phoneVariants } from "@/lib/utils/phone";
+import { AppError } from "@/lib/security/errors";
+import { DECLINE_REASON_KEYS, DOCTOR_DECLINE_REASONS } from "@/lib/constants";
 
 /**
- * Replies and buttons from WhatsApp. People are matched by phone number,
- * the only link WhatsApp gives us. Every status change goes through
- * changeAppointmentStatus, the same function the dashboard uses, so the
- * rules and the follow-up messages are identical.
+ * What happens when someone writes to the CareQueue WhatsApp number:
+ *   - a tapped button or list row answers its notification, through the
+ *     same path the app uses (notification-actions.ts), and the result is
+ *     sent back as a reply;
+ *   - STOP and START turn WhatsApp messages off and on;
+ *   - anything else gets a short help reply with the app link;
+ *   - delivery news ("delivered", "read", "failed") updates the item.
+ * People are found by phone number, the only link WhatsApp gives us.
  */
 
-type WhatsAppUser = { _id: unknown; name: string; phone: string; role: string; clinicId?: unknown };
+type Sender = { _id: unknown; name: string };
+type Reply = Extract<MessageEvent, { kind: "reply" }>;
 
-const reply = (to: string, message: string) => sendWhatsAppMessage({ to, message });
+const STOP = new Set(["STOP", "UNSUBSCRIBE"]);
+const START = new Set(["START", "SUBSCRIBE"]);
+const appLink = () => `${process.env.NEXT_PUBLIC_APP_URL ?? ""}/dashboard/notifications`;
 
-/** Runs an action and turns a refusal into a friendly WhatsApp reply. */
-async function attempt(user: WhatsAppUser, action: () => Promise<unknown>) {
+/** Runs each event from one webhook call. One failure does not stop the rest. */
+export async function handleWhatsAppEvents(events: InboundEvent[]) {
+  for (const event of events) {
+    try {
+      if (event.kind === "status") await recordWhatsAppStatus(event.messageId, event.status, event.error);
+      else await handleMessage(event);
+    } catch (err) {
+      console.error(`[whatsapp] ${event.kind} event failed`, err);
+    }
+  }
+}
+
+/** True the first time a message id is seen. Meta can deliver the same message more than once. */
+async function firstTime(messageId: string) {
   try {
-    await action();
+    await InboundMessage.create({ _id: messageId });
+    return true;
   } catch (err) {
-    await reply(user.phone, `Sorry ${user.name}, ${(err as Error).message}`);
+    if ((err as { code?: number }).code === 11000) return false;
+    throw err;
   }
 }
 
-async function findUser(phone: string) {
+async function handleMessage(event: MessageEvent) {
   await connectDB();
-  // Twilio may send +234..., 234... or 0... for the same number.
-  const variants = [phone, phone.replace("+", ""), phone.replace("+234", "0")];
-  return User.findOne({ phone: { $in: variants } }).select("name phone role clinicId").lean<WhatsAppUser>();
-}
+  if (!(await firstTime(event.id))) return;
 
-const notLinked = (phone: string) =>
-  reply(phone, "We couldn't find an account linked to this number. Please contact your clinic directly.");
+  const to = event.from;
+  const numbers = phoneVariants(`+${event.from}`);
+  if (event.kind === "reply") return handleReply(event, numbers);
 
-/** Typed replies: ACCEPT, DECLINE, CONFIRM, CANCEL. */
-export async function handleIncomingWhatsApp({ phone, command }: { phone: string; command: string }) {
-  const user = await findUser(phone);
-  if (!user) return notLinked(phone);
-
-  switch (command) {
-    case "ACCEPT":
-    case "DECLINE": {
-      // The most recent open offer for this patient.
-      const entry = await Waitlist.findOne({ patientId: user._id, status: "notified" }).sort({ notifiedAt: -1 }).lean();
-      if (!entry) {
-        return reply(user.phone, `Hi ${user.name}, we don't have an active slot offer for you right now.`);
-      }
-      return attempt(user, () => respondToWaitlist(String(entry._id), String(user._id), command));
-    }
-
-    case "CONFIRM": {
-      const next = await Appointment.findOne({ patientId: user._id, status: "pending", startsAt: { $gte: new Date() } })
-        .sort({ startsAt: 1 })
-        .select("_id")
-        .lean();
-      if (!next) {
-        return reply(user.phone, `Hi ${user.name}, we couldn't find a pending appointment to confirm.`);
-      }
-      return attempt(user, () => changeAppointmentStatus(String(next._id), "confirmed", "system"));
-    }
-
-    case "CANCEL": {
-      const next = await Appointment.findOne({
-        patientId: user._id,
-        status: { $in: ACTIVE_STATUSES },
-        startsAt: { $gte: new Date() },
-      })
-        .sort({ startsAt: 1 })
-        .select("_id")
-        .lean();
-      if (!next) {
-        return reply(user.phone, `Hi ${user.name}, we couldn't find an upcoming appointment to cancel.`);
-      }
-      return attempt(user, () => changeAppointmentStatus(String(next._id), "cancelled", "patient"));
-    }
-
-    default: {
-      const menu = notificationTemplates.unknownCommand(user.name);
-      return sendWhatsAppMessage({ to: user.phone, message: menu.message, buttons: menu.buttons });
-    }
-  }
-}
-
-/** Button presses. Payload format: "ACTION:id". */
-export async function handleButtonPayload({ phone, payload }: { phone: string; payload: string }) {
-  const colon = payload.indexOf(":");
-  if (colon === -1) {
-    console.error("Invalid button payload format");
+  const user = await User.findOne({ phone: { $in: numbers } }).select("name").lean<Sender>();
+  if (!user) {
+    await sendText(to, "We could not find a CareQueue account with this number. Please check the phone number in your profile in the app.");
     return;
   }
-  const action = payload.slice(0, colon).toUpperCase();
-  const id = payload.slice(colon + 1);
-  if (!/^[0-9a-fA-F]{24}$/.test(id)) return;
 
-  const user = await findUser(phone);
-  if (!user) return notLinked(phone);
-
-  switch (action) {
-    case "CANCEL":
-      return patientCancel(user, id);
-    case "DOCCONFIRM":
-      return doctorAction(user, id, "confirmed");
-    case "DOCCANCEL":
-      return doctorAction(user, id, "cancelled");
-    case "ACCEPT":
-      return attempt(user, () => respondToWaitlist(id, String(user._id), "ACCEPT"));
-    case "DECLINE":
-      return attempt(user, async () => {
-        await respondToWaitlist(id, String(user._id), "DECLINE");
-        await reply(user.phone, `Understood ${user.name}. We'll notify you if another slot opens up. 👍`);
-      });
-    default:
-      console.error("Unknown button action:", action);
-  }
-}
-
-async function patientCancel(user: WhatsAppUser, appointmentId: string) {
-  // Matched on patientId: a button can only cancel the sender's own booking.
-  const mine = await Appointment.exists({ _id: appointmentId, patientId: user._id });
-  if (!mine) {
-    return reply(user.phone, `Hi ${user.name}, we couldn't find that appointment.`);
-  }
-  return attempt(user, () => changeAppointmentStatus(appointmentId, "cancelled", "patient"));
-}
-
-async function doctorAction(user: WhatsAppUser, appointmentId: string, next: "confirmed" | "cancelled") {
-  const appointment = await Appointment.findOne({ _id: appointmentId, doctorId: user._id, clinicId: user.clinicId })
-    .populate("patientId", "name")
-    .lean<{ _id: unknown; patientId: { _id: unknown; name: string } | null; date: Date; timeSlot: string }>();
-
-  if (user.role !== "doctor" || !appointment) {
-    return reply(user.phone, `Hi Dr. ${user.name}, we couldn't find that appointment.`);
-  }
-  if (!(await isPatientAtClinic(appointment.patientId?._id, String(user.clinicId)))) {
-    return reply(user.phone, `Hi Dr. ${user.name}, this patient has moved to another clinic.`);
-  }
-
-  await attempt(user, async () => {
-    await changeAppointmentStatus(appointmentId, next, "doctor");
-    const who = appointment.patientId?.name ?? "the patient";
-    await reply(
-      user.phone,
-      `${next === "confirmed" ? "✅ Confirmed" : "Cancelled"}: ${who}, ${formatDay(appointment.date)} at ${appointment.timeSlot}.`,
+  if (event.kind === "text") {
+    const word = event.text.toUpperCase().replace(/[^A-Z]/g, "");
+    // Every account on this number, so STOP really stops all messages to it.
+    if (STOP.has(word)) {
+      await User.updateMany({ phone: { $in: numbers } }, { $set: { whatsappOptOut: true } });
+      await sendText(to, "Done. You will not get CareQueue messages on WhatsApp any more. Your notifications are still in the app. Send START to turn them back on.");
+      return;
+    }
+    if (START.has(word)) {
+      await User.updateMany({ phone: { $in: numbers } }, { $set: { whatsappOptOut: false } });
+      await sendText(to, "Done. CareQueue messages on WhatsApp are back on. Send STOP to turn them off.");
+      return;
+    }
+    await sendText(
+      to,
+      `Hello ${firstName(user.name)}, to answer a message, tap its buttons. You can also see all your notifications in the app: ${appLink()}\n\nSend STOP to turn off WhatsApp messages.`,
     );
-  });
+    return;
+  }
+
+  // Pictures, voice notes, and taps WhatsApp Web could not pass on.
+  await sendText(
+    to,
+    `Sorry, we can only read text and button taps here. If you tapped a button on WhatsApp Web, please tap it on your phone, or answer in the app: ${appLink()}`,
+  );
+}
+
+/**
+ * Finds the item a tap answers, and its owner. The owner must have this
+ * phone number, so nobody can answer someone else's item by sending its id.
+ */
+async function findTarget(event: Reply, numbers: string[]) {
+  const fromPayload = readPayload(event.payload);
+  const item = fromPayload
+    ? await Notification.findById(fromPayload.id).select("userId type state actions").lean()
+    : // Not a payload we made: find the item by the message being answered,
+      // and the action by the button's label.
+      event.contextId
+      ? await Notification.findOne({ "whatsapp.messageId": event.contextId }).select("userId type state actions").lean()
+      : null;
+  if (!item) return null;
+
+  const action = fromPayload?.action ?? item.actions.find((a) => a.label.toLowerCase() === event.label?.toLowerCase())?.id;
+  if (!action) return null;
+
+  const owner = await User.findOne({ _id: item.userId, phone: { $in: numbers } }).select("name").lean<Sender>();
+  if (!owner) return null;
+  return { item, owner, action, reason: fromPayload?.reason ?? null };
+}
+
+async function handleReply(event: Reply, numbers: string[]) {
+  const to = event.from;
+  const target = await findTarget(event, numbers);
+  if (!target) {
+    await sendText(to, `This button no longer works. Please use the app: ${appLink()}`);
+    return;
+  }
+  const { item, owner, action, reason } = target;
+  const itemId = String(item._id);
+
+  // Declining a patient needs a reason. Ask with a list; picking a row
+  // comes back here with the reason in its id.
+  if (item.type === "doctor_request" && action === "DECLINE" && !reason && item.state === "open") {
+    await sendList(to, {
+      body: "Why are you declining? The patient will see the reason you pick.",
+      button: "Pick a reason",
+      rows: DECLINE_REASON_KEYS.map((key) => ({
+        id: `${itemId}:DECLINE:${key}`,
+        title: DOCTOR_DECLINE_REASONS[key].short,
+        description: DOCTOR_DECLINE_REASONS[key].text,
+      })),
+    });
+    return;
+  }
+
+  try {
+    const { message } = await respondToNotification(String(owner._id), itemId, action, { via: "whatsapp", reason });
+    await sendText(to, message);
+  } catch (err) {
+    if (!(err instanceof AppError)) console.error("[whatsapp] answer failed", err);
+    await sendText(to, err instanceof AppError ? err.message : "Sorry, something went wrong. Please try again in the app.");
+  }
 }

@@ -79,6 +79,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       String(appointment._id),
       parsed.data.status,
       payload.role === "patient" ? "patient" : "doctor",
+      { userId: payload.userId, via: "app" },
     );
     return NextResponse.json({ appointment: updated });
   } catch (err) {

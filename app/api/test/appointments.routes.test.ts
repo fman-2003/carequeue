@@ -60,7 +60,7 @@ describe("appointments routes", () => {
   });
 
   it("returns the created appointment for a valid authorized request", async () => {
-    mocks.createAppointment.mockResolvedValue({ _id: "appointment-1" });
+    mocks.createAppointment.mockResolvedValue({ appointment: { _id: "appointment-1" }, doctorName: "Ada Bello" });
     const response = await POST(
       new Request("http://care.test/api/appointments", {
         method: "POST",
@@ -74,8 +74,10 @@ describe("appointments routes", () => {
         }),
       }) as never,
     );
+    // The doctor's name comes back too: with "any", only the server knows it.
     await expect(response.json()).resolves.toEqual({
       appointment: { _id: "appointment-1" },
+      doctorName: "Ada Bello",
     });
     expect(response.status).toBe(201);
     // The service now receives the verified session, not just a role

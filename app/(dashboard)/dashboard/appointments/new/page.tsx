@@ -25,7 +25,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  DOCTOR_STATUS_URL,
+  type DoctorOption,
+  type DoctorStatus,
+} from "@/components/doctor/types";
 import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
+import { doctorTitle } from "@/lib/utils/text";
 import { addDays, formatDay, lagosToday } from "@/lib/utils/time";
 
 /*
@@ -33,14 +39,20 @@ import { addDays, formatDay, lagosToday } from "@/lib/utils/time";
  * time. The day strip shows how many times are still free, so closed and
  * full days are visible before anyone taps them. The summary card holds
  * the button and stays in view on wide screens.
+ *
+ * A patient with a doctor books only with them, inside the doctor's own
+ * days and hours. A patient with no doctor starts on "Any available
+ * doctor": the server picks a free doctor for the chosen time. While a
+ * request for a new doctor waits, booking is paused.
  */
 
 type Person = { _id: string; name: string };
-type UsersResponse = { doctors?: Person[]; patients?: Person[] };
-type MeResponse = { user?: { preferredDoctorId?: Person | null } };
+type UsersResponse = { doctors?: DoctorOption[]; patients?: Person[] };
 type CalendarResponse = { days: DaySummary[]; lastBookable: string };
 
 const WINDOW = 14;
+/** The slots route and the booking route both read this as "any free doctor". */
+const ANY = "any";
 const REASON_MAX = 500;
 
 export default function BookPage() {
@@ -64,11 +76,15 @@ function BookingForm() {
   const isDoctor = role === "doctor";
 
   const people = useSWR<UsersResponse>("/api/users", fetcher);
-  // A patient with a preferred doctor books with that doctor (changed in Settings).
-  const me = useSWR<MeResponse>(isDoctor ? null : "/api/users/me", fetcher);
-  const preferred = me.data?.user?.preferredDoctorId ?? null;
+  // A patient's doctor, and any request still waiting (changed in Settings).
+  const status = useSWR<DoctorStatus>(
+    isDoctor ? null : DOCTOR_STATUS_URL,
+    fetcher,
+  );
+  const preferred = status.data?.doctor ?? null;
+  const pending = status.data?.pending ?? null;
 
-  const [doctorPick, setDoctorPick] = useState("");
+  const [doctorPick, setDoctorPick] = useState(ANY);
   const [patientId, setPatientId] = useState("");
   const [from, setFrom] = useState(() => lagosToday());
   const [date, setDate] = useState("");
@@ -77,12 +93,24 @@ function BookingForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const doctorId = isDoctor ? userId : (preferred?._id ?? doctorPick);
+  // Nothing is fetched until the patient's status is known, or while paused.
+  const doctorId = isDoctor
+    ? userId
+    : !status.data || pending
+      ? ""
+      : (preferred?._id ?? doctorPick);
   const doctors = people.data?.doctors ?? [];
   const patients = people.data?.patients ?? [];
+  const picked = doctors.find((d) => d._id === doctorId);
   const doctorName = isDoctor
     ? "You"
-    : (preferred?.name ?? doctors.find((d) => d._id === doctorId)?.name);
+    : preferred
+      ? doctorTitle(preferred.name)
+      : picked
+        ? doctorTitle(picked.name)
+        : doctorId === ANY
+          ? "Any available doctor"
+          : undefined;
   const patientName = isDoctor
     ? patients.find((p) => p._id === patientId)?.name
     : "You";
@@ -122,7 +150,7 @@ function BookingForm() {
     setBusy(true);
     setError("");
     try {
-      await api("/api/appointments", {
+      const booked = await api<{ doctorName?: string }>("/api/appointments", {
         method: "POST",
         body: JSON.stringify({
           patientId: isDoctor ? patientId : userId,
@@ -133,7 +161,13 @@ function BookingForm() {
           reason: reason.trim() || undefined,
         }),
       });
-      toast.success(`Booked for ${formatDay(date)} at ${timeSlot.slice(0, 5)}`);
+      const when = `${formatDay(date)} at ${timeSlot.slice(0, 5)}`;
+      // With "any", only the reply says which doctor was free.
+      toast.success(
+        isDoctor
+          ? `Booked for ${when}`
+          : `Booked with ${doctorTitle(booked.doctorName)} for ${when}`,
+      );
       router.push("/dashboard/appointments?scope=upcoming");
     } catch (err) {
       setError(
@@ -149,6 +183,8 @@ function BookingForm() {
         setTimeSlot("");
         day.mutate();
         calendar.mutate();
+        // A doctor request may have been sent from another tab.
+        if (!isDoctor) status.mutate();
       }
     } finally {
       setBusy(false);
@@ -189,12 +225,35 @@ function BookingForm() {
           <DataCard
             title="Doctor"
             description={
-              preferred ? "Your preferred doctor" : "Who you would like to see"
+              preferred ? "Your doctor" : "Who you would like to see"
             }
           >
-            {preferred ? (
+            {status.error || people.error ? (
+              <p className="text-sm text-error-text">
+                {(status.error ?? people.error)?.message}
+              </p>
+            ) : pending ? (
+              <p
+                role="status"
+                className="rounded-lg bg-warning-light px-3 py-2.5 text-sm text-warning-text"
+              >
+                Booking is paused while {doctorTitle(pending.doctorName)}{" "}
+                decides on your request.{" "}
+                <Link href="/dashboard/settings" className="font-medium underline">
+                  Withdraw the request in Settings
+                </Link>{" "}
+                to book now.
+              </p>
+            ) : preferred ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="font-medium">{preferred.name}</p>
+                <div>
+                  <p className="font-medium">{doctorTitle(preferred.name)}</p>
+                  {preferred.hours && (
+                    <p className="text-[13px] text-muted-foreground">
+                      Works {preferred.hours}
+                    </p>
+                  )}
+                </div>
                 <Link
                   href="/dashboard/settings"
                   className="text-[13px] font-medium text-primary hover:underline"
@@ -202,40 +261,40 @@ function BookingForm() {
                   Change in Settings
                 </Link>
               </div>
-            ) : people.error || me.error ? (
-              <p className="text-sm text-error-text">
-                {(people.error ?? me.error)?.message}
-              </p>
             ) : people.data && doctors.length === 0 ? (
               <EmptyNote>This clinic has no doctors yet.</EmptyNote>
             ) : (
-              <Select
-                value={doctorPick}
-                onValueChange={chooseDoctor}
-                disabled={!people.data || !me.data}
-              >
-                <SelectTrigger aria-label="Doctor" className="w-full sm:w-80">
-                  <SelectValue
-                    placeholder={
-                      people.data ? "Choose a doctor" : "Loading doctors…"
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {doctors.map((d) => (
-                    <SelectItem key={d._id} value={d._id}>
-                      {d.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="space-y-2">
+                <Select
+                  value={doctorPick}
+                  onValueChange={chooseDoctor}
+                  disabled={!people.data || !status.data}
+                >
+                  <SelectTrigger aria-label="Doctor" className="w-full sm:w-96">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ANY}>Any available doctor</SelectItem>
+                    {doctors.map((d) => (
+                      <SelectItem key={d._id} value={d._id}>
+                        {doctorTitle(d.name)}
+                        {d.hours ? ` · ${d.hours}` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[13px] text-muted-foreground">
+                  You have no preferred doctor, so you can book with any
+                  doctor here.
+                </p>
+              </div>
             )}
           </DataCard>
         )}
 
         <DataCard
           title="Day"
-          description="Lagos time. Closed and full days can't be picked."
+          description="Lagos time. Days with no free time can't be picked."
           action={
             doctorId && (
               <div className="flex items-center gap-1">
@@ -262,7 +321,11 @@ function BookingForm() {
           }
         >
           {!doctorId ? (
-            <EmptyNote>Choose a doctor first.</EmptyNote>
+            <EmptyNote>
+              {pending
+                ? "Booking is paused until your doctor request is answered."
+                : "Choose a doctor first."}
+            </EmptyNote>
           ) : calendar.error ? (
             <p className="text-sm text-error-text">{calendar.error.message}</p>
           ) : (

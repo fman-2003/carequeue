@@ -1,6 +1,9 @@
 import mongoose from "mongoose";
+import { vi } from "vitest";
 import User from "@/lib/models/User";
 import Clinic from "@/lib/models/Clinic";
+import Notification, { type INotification } from "@/lib/models/Notification";
+import type { NotificationType } from "@/lib/notifications/catalog";
 import { addDays, lagosToday, weekday } from "@/lib/utils/time";
 
 export const PASSWORD = "test-password-1";
@@ -61,6 +64,23 @@ export function workingDay(n: number) {
     if (weekday(day) >= 1 && weekday(day) <= 5) found++;
   }
   return day;
+}
+
+/**
+ * The newest item of a type for a person, about one record if given.
+ * Notifications are made in the background, so this waits for it.
+ */
+export function itemFor(userId: string, type: NotificationType, refId?: unknown) {
+  return vi.waitFor(
+    async () => {
+      const item = await Notification.findOne({ userId, type, ...(refId ? { "ref.id": refId } : {}) })
+        .sort({ createdAt: -1 })
+        .lean<INotification>();
+      if (!item) throw new Error(`No ${type} item yet`);
+      return item;
+    },
+    { timeout: 15_000, interval: 200 },
+  );
 }
 
 /** The HTTP status an AppError carries, 200 if the call succeeded. */

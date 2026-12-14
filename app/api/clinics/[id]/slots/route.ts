@@ -9,11 +9,23 @@ import {
 import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
 import { getClinic } from "@/lib/services/clinic.service";
-import { getAvailableSlots, getDaySummary, isWorkingDay } from "@/lib/utils/generateSlots";
+import {
+  getAvailableSlots,
+  getDaySummary,
+  isWorkingDay,
+  type ClinicHours,
+  type DoctorSchedule,
+} from "@/lib/utils/generateSlots";
 import { handleServiceError } from "@/lib/security/errors";
 
 type Params = { params: Promise<{ id: string }> };
 
+/**
+ * GET /api/clinics/:id/slots?doctorId=<id or "any">&date=YYYY-MM-DD
+ * GET /api/clinics/:id/slots?doctorId=<id or "any">&from=YYYY-MM-DD&days=14
+ * A doctor's free times, inside their own days and hours. "any" merges
+ * every doctor at the clinic: a time is free when one of them is.
+ */
 export async function GET(req: NextRequest, { params }: Params) {
   const { payload, error } = await authenticate(req);
   if (error) return error;
@@ -34,8 +46,9 @@ export async function GET(req: NextRequest, { params }: Params) {
   const { searchParams } = new URL(req.url);
   const doctorId = searchParams.get("doctorId");
   const date = searchParams.get("date");
+  const anyDoctor = doctorId === "any";
 
-  if (!isValidObjectId(doctorId)) {
+  if (!anyDoctor && !isValidObjectId(doctorId)) {
     return badRequest("A valid doctorId is required");
   }
 
@@ -55,31 +68,30 @@ export async function GET(req: NextRequest, { params }: Params) {
   try {
     await connectDB();
 
-    const doctorInClinic = await User.exists({
-      _id: doctorId,
-      role: "doctor",
-      clinicId,
-    });
+    const [found, clinic] = await Promise.all([
+      User.find({ role: "doctor", clinicId, ...(anyDoctor ? {} : { _id: doctorId }) })
+        .select("_id schedule")
+        .lean<{ _id: unknown; schedule?: DoctorSchedule | null }[]>(),
+      getClinic(id) as Promise<ClinicHours>,
+    ]);
 
-    if (!doctorInClinic) {
+    if (!found.length) {
       return NextResponse.json(
-        { error: "Doctor not found at this clinic" },
+        { error: anyDoctor ? "This clinic has no doctors yet" : "Doctor not found at this clinic" },
         { status: 404 },
       );
     }
-
-    // fetching clinic to get opening, closing time and slot duration
-    const clinic = await getClinic(id);
+    const doctors = found.map((d) => ({ id: String(d._id), schedule: d.schedule ?? null }));
 
     if (from !== null) {
-      return NextResponse.json(await getDaySummary({ clinic, doctorId, from, days }));
+      return NextResponse.json(await getDaySummary({ clinic, doctors, from, days }));
     }
 
     if (!date || !isWorkingDay(date, clinic.workingDays)) {
       return badRequest("The clinic does not operate on this day");
     }
 
-    const slots = await getAvailableSlots({ clinic, doctorId, date });
+    const slots = await getAvailableSlots({ clinic, doctors, date });
 
     return NextResponse.json({ slots });
   } catch (err) {

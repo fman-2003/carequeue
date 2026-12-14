@@ -8,6 +8,7 @@ import ChatSession, {
   type ISlotRef,
 } from "@/lib/models/ChatSession";
 import User from "@/lib/models/User";
+import DoctorRequest from "@/lib/models/DoctorRequest";
 import { anthropic, Anthropic, CHAT_MODEL, thinkingOff } from "@/lib/ai/anthropic";
 import { AppError } from "@/lib/security/errors";
 import { lagosToday } from "@/lib/utils/time";
@@ -50,10 +51,15 @@ export async function prepareChatTurn(viewer: Viewer, input: { message: string; 
   if (viewer.role !== "patient") throw new AppError("The booking assistant is for patients.", 403);
   await connectDB();
 
-  const patient = await User.findOne({ _id: viewer.userId, role: "patient" })
-    .select("name clinicId preferredDoctorId")
-    .lean<{ _id: mongoose.Types.ObjectId; name: string; clinicId?: mongoose.Types.ObjectId; preferredDoctorId?: mongoose.Types.ObjectId }>();
-  if (!patient) throw new AppError("Account not found.", 404);
+  const [found, waiting] = await Promise.all([
+    User.findOne({ _id: viewer.userId, role: "patient" })
+      .select("name clinicId preferredDoctorId")
+      .lean<{ _id: mongoose.Types.ObjectId; name: string; clinicId?: mongoose.Types.ObjectId; preferredDoctorId?: mongoose.Types.ObjectId }>(),
+    // A waiting doctor request pauses booking, so the slot list changes with it.
+    DoctorRequest.exists({ patientId: viewer.userId, status: "pending", expiresAt: { $gt: new Date() } }),
+  ]);
+  if (!found) throw new AppError("Account not found.", 404);
+  const patient = { ...found, requestPending: Boolean(waiting) };
   if (!patient.clinicId) throw new AppError("Choose your clinic in Settings first, then I can find slots for you.", 403);
 
   const userId = patient._id;

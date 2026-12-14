@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cleanUpWaitlist } from "@/lib/services/waitlist.service";
+import { expireDoctorRequests } from "@/lib/services/doctor-request.service";
 import { safeCompare } from "@/lib/security/secrets";
 import { handleRouteError } from "@/lib/security/errors";
 
@@ -29,9 +30,12 @@ export async function GET(req: NextRequest) {
   try {
     // Expires offers past their 45 minutes (passing the slot on), and drops
     // entries whose own booking day has come. See waitlist.service.
-    const result = await cleanUpWaitlist();
-    console.log(`[cron/cleanup-waitlist] expired ${result.expired}, removed ${result.removed}`);
-    return NextResponse.json({ message: "Cleanup complete", ...result });
+    // Also ends doctor requests nobody answered in time.
+    const [result, expiredRequests] = await Promise.all([cleanUpWaitlist(), expireDoctorRequests()]);
+    console.log(
+      `[cron/cleanup-waitlist] expired ${result.expired}, removed ${result.removed}, doctor requests expired ${expiredRequests}`,
+    );
+    return NextResponse.json({ message: "Cleanup complete", ...result, expiredRequests });
   } catch (err) {
     return handleRouteError("cron/cleanup-waitlist", err);
   }

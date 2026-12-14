@@ -1,24 +1,28 @@
 import mongoose from "mongoose";
-import { connectDB } from "@/lib/db";
+import { connectDB, type Id } from "@/lib/db";
 import Waitlist from "@/lib/models/Waitlist";
 import Appointment from "@/lib/models/Appointment";
 import User from "@/lib/models/User";
 import Clinic from "@/lib/models/Clinic";
-import { notificationTemplates as t } from "@/lib/notifications/templates";
-import { notify } from "@/lib/notifications/notify";
 import { AppError } from "@/lib/security/errors";
-import { slotTimes, lagosToday, dateOnly, formatDay } from "@/lib/utils/time";
+import { NOTIFY_FIELDS, closeNotifications, firstName, notifyUser, type Contact } from "@/lib/services/notification.service";
+import { isBookableSlot, type ClinicHours, type DoctorSchedule } from "@/lib/utils/generateSlots";
+import { slotTimes, lagosToday, dateOnly, formatDay, toYmd } from "@/lib/utils/time";
 import { runInBackground } from "@/lib/utils/background";
+import { ACTIVE_STATUSES } from "@/lib/constants";
+import type { Channel } from "@/lib/notifications/catalog";
 
 /**
  * The waitlist: a patient with a booking asks for an earlier slot with the
  * same doctor. When a slot frees up, the patient who has waited longest
  * (oldest entry) and whose booking is later than the freed slot gets a
- * 45-minute offer on WhatsApp.
+ * 45-minute offer, in the app and on WhatsApp. Declining keeps the current
+ * booking and leaves the waitlist.
  */
 
-const OFFER_MINUTES = 45;
+export const OFFER_MINUTES = 45;
 const OPEN = ["waiting", "notified"];
+
 
 /** Entries are served oldest first, so the place is 1 + the waiting entries before it. */
 async function placeInQueue(doctorId: unknown, createdAt: Date) {
@@ -49,14 +53,18 @@ export async function joinWaitlist(appointmentId: string, patientId: string) {
     status: "waiting",
   });
 
-  // The WhatsApp message is sent after the response, so it never slows it.
+  // The notification is sent after the response, so it never slows it.
   runInBackground("waitlist-joined", async () => {
     const [place, patient, doctor] = await Promise.all([
       placeInQueue(appointment.doctorId, entry.createdAt),
-      User.findById(patientId).select("name phone").lean<{ name: string; phone?: string }>(),
+      User.findById(patientId).select(NOTIFY_FIELDS).lean<Contact>(),
       User.findById(appointment.doctorId).select("name").lean<{ name: string }>(),
     ]);
-    await notify(patient, t.waitlistJoined(patient?.name ?? "there", doctor?.name ?? "", place));
+    await notifyUser(patient, "waitlist_joined", {
+      name: firstName(patient?.name),
+      doctor: doctor?.name ?? "your doctor",
+      place: String(place),
+    });
   });
 
   return entry;
@@ -65,10 +73,12 @@ export async function joinWaitlist(appointmentId: string, patientId: string) {
 /** Closes the waitlist entry tied to an appointment, and passes on any open offer. */
 export async function removeFromWaitlist(appointmentId: unknown) {
   await connectDB();
-  const offered = await Waitlist.find({ appointmentId, status: "notified" }).lean();
-  await Waitlist.updateMany({ appointmentId, status: { $in: OPEN } }, { $set: { status: "removed" } });
-  for (const entry of offered) {
-    if (entry.offeredDate && entry.offeredTimeSlot) {
+  const open = await Waitlist.find({ appointmentId, status: { $in: OPEN } }).lean();
+  if (!open.length) return;
+  await Waitlist.updateMany({ _id: { $in: open.map((e) => e._id) }, status: { $in: OPEN } }, { $set: { status: "removed" } });
+  await closeNotifications(open.map((e) => e._id), { action: "UNAVAILABLE", via: "system" });
+  for (const entry of open) {
+    if (entry.status === "notified" && entry.offeredDate && entry.offeredTimeSlot) {
       await triggerWaitlist(String(entry.clinicId), String(entry.doctorId), entry.offeredDate, entry.offeredTimeSlot);
     }
   }
@@ -82,8 +92,18 @@ export async function triggerWaitlist(clinicId: string, doctorId: string, freedD
   // A slot that starts within the offer window cannot be used in time.
   if (freedStart.getTime() < Date.now() + OFFER_MINUTES * 60_000) return null;
 
+  const [clinic, doctor] = await Promise.all([
+    Clinic.findById(clinicId).select("name openingTime closingTime slotDurationMinutes workingDays").lean<ClinicHours & { name: string }>(),
+    User.findById(doctorId).select("name schedule").lean<{ name: string; schedule?: DoctorSchedule | null }>(),
+  ]);
+  if (!clinic || !doctor) return null;
+
+  // The doctor may have changed their hours since this slot was booked.
+  // A time they no longer work is not offered again.
+  if (!isBookableSlot(clinic, toYmd(freedDate), freedTimeSlot, { schedule: doctor.schedule })) return null;
+
   // Still free? It may have been rebooked since it was cancelled.
-  const taken = await Appointment.exists({ doctorId, startsAt: freedStart, status: { $in: ["pending", "confirmed"] } });
+  const taken = await Appointment.exists({ doctorId, startsAt: freedStart, status: { $in: ACTIVE_STATUSES } });
   if (taken) return null;
 
   const candidates = await Waitlist.find({
@@ -99,36 +119,26 @@ export async function triggerWaitlist(clinicId: string, doctorId: string, freedD
 
   // Conditional update, so two triggers cannot both claim one entry.
   const now = new Date();
+  const expiresAt = new Date(now.getTime() + OFFER_MINUTES * 60_000);
   const claimed = await Waitlist.findOneAndUpdate(
     { _id: next._id, status: "waiting" },
-    {
-      $set: {
-        status: "notified",
-        notifiedAt: now,
-        expiresAt: new Date(now.getTime() + OFFER_MINUTES * 60_000),
-        offeredDate: freedDate,
-        offeredTimeSlot: freedTimeSlot,
-      },
-    },
+    { $set: { status: "notified", notifiedAt: now, expiresAt, offeredDate: freedDate, offeredTimeSlot: freedTimeSlot } },
   );
   if (!claimed) return null;
 
-  const [patient, doctor, clinic] = await Promise.all([
-    User.findById(next.patientId).select("name phone").lean<{ name: string; phone?: string }>(),
-    User.findById(next.doctorId).select("name").lean<{ name: string }>(),
-    Clinic.findById(clinicId).select("name").lean<{ name: string }>(),
-  ]);
-
-  await notify(
+  const patient = await User.findById(next.patientId).select(NOTIFY_FIELDS).lean<Contact>();
+  await notifyUser(
     patient,
-    t.waitlistNotification(
-      patient?.name ?? "there",
-      doctor?.name ?? "",
-      formatDay(freedDate),
-      freedTimeSlot,
-      clinic?.name ?? "your clinic",
-      String(next._id),
-    ),
+    "waitlist_offer",
+    {
+      name: firstName(patient?.name),
+      doctor: doctor.name,
+      clinic: clinic.name,
+      day: formatDay(freedDate),
+      time: freedTimeSlot.slice(0, 5),
+      minutes: String(OFFER_MINUTES),
+    },
+    { ref: { model: "Waitlist", id: next._id }, expiresAt },
   );
 
   return next;
@@ -146,32 +156,44 @@ export async function expireOffer(entryId: string, patientId?: string) {
   const entry = await Waitlist.findOneAndUpdate(filter, { $set: { status: "expired" } });
   if (!entry) return false;
 
+  await closeNotifications(entry._id, { action: "EXPIRE", via: "system" });
   if (entry.offeredDate && entry.offeredTimeSlot) {
     await triggerWaitlist(String(entry.clinicId), String(entry.doctorId), entry.offeredDate, entry.offeredTimeSlot);
   }
   return true;
 }
 
+/** Expires every offer whose time is up, so the next patient gets the slot. */
+export async function expireDueOffers() {
+  await connectDB();
+  const due = await Waitlist.find({ status: "notified", expiresAt: { $lte: new Date() } }).select("_id").limit(50).lean();
+  let expired = 0;
+  for (const entry of due) if (await expireOffer(String(entry._id))) expired++;
+  return expired;
+}
+
 /** Cron: expire stale offers, and drop entries whose own booking day has come. */
 export async function cleanUpWaitlist() {
-  await connectDB();
-  const stale = await Waitlist.find({ status: "notified", expiresAt: { $lte: new Date() } }).select("_id").lean();
-  for (const entry of stale) await expireOffer(String(entry._id));
-
+  const expired = await expireDueOffers();
   const removed = await Waitlist.updateMany(
     { status: "waiting", date: { $lte: dateOnly(lagosToday()) } },
     { $set: { status: "removed" } },
   );
-  return { expired: stale.length, removed: removed.modifiedCount };
+  return { expired, removed: removed.modifiedCount };
 }
 
-export async function respondToWaitlist(waitlistId: string, patientId: string, response: "ACCEPT" | "DECLINE") {
+export async function respondToWaitlist(
+  waitlistId: string,
+  patientId: string,
+  response: "ACCEPT" | "DECLINE",
+  via: Channel = "app",
+) {
   await connectDB();
 
   const entry = await Waitlist.findOne({ _id: waitlistId, patientId });
   if (!entry) throw new AppError("Waitlist entry not found", 404);
   if (entry.status !== "notified" || !entry.offeredDate || !entry.offeredTimeSlot) {
-    throw new AppError("This offer is no longer active", 409);
+    throw new AppError("This offer is no longer open.", 409);
   }
 
   if (entry.expiresAt && new Date() > entry.expiresAt) {
@@ -179,10 +201,14 @@ export async function respondToWaitlist(waitlistId: string, patientId: string, r
     throw new AppError("Your offer has expired. We have moved to the next patient.", 410);
   }
 
+  const by = { actorId: patientId, actorRole: "patient", via };
+
   if (response === "DECLINE") {
     const declined = await Waitlist.findOneAndUpdate({ _id: waitlistId, status: "notified" }, { $set: { status: "declined" } });
-    if (declined) await triggerWaitlist(String(entry.clinicId), String(entry.doctorId), entry.offeredDate, entry.offeredTimeSlot);
-    return { message: "You have declined the slot." };
+    if (!declined) throw new AppError("This offer is no longer open.", 409);
+    await closeNotifications(entry._id, { action: "DECLINE", ...by });
+    await triggerWaitlist(String(entry.clinicId), String(entry.doctorId), entry.offeredDate, entry.offeredTimeSlot);
+    return { message: "You declined the earlier time. You keep your current visit." };
   }
 
   /**
@@ -201,10 +227,10 @@ export async function respondToWaitlist(waitlistId: string, patientId: string, r
         { $set: { status: "accepted" } },
         { session },
       );
-      if (!claimed) throw new AppError("This offer is no longer active", 409);
+      if (!claimed) throw new AppError("This offer is no longer open.", 409);
 
       await Appointment.updateOne(
-        { _id: entry.appointmentId, status: { $in: ["pending", "confirmed"] } },
+        { _id: entry.appointmentId, status: { $in: ACTIVE_STATUSES } },
         { $set: { status: "cancelled" } },
         { session },
       );
@@ -226,34 +252,50 @@ export async function respondToWaitlist(waitlistId: string, patientId: string, r
   } catch (err) {
     if ((err as { code?: number }).code === 11000) {
       await Waitlist.updateOne({ _id: waitlistId, status: "notified" }, { $set: { status: "waiting" } });
-      throw new AppError("Sorry, this slot was just taken. You are still on the waitlist.", 409);
+      await closeNotifications(entry._id, { action: "UNAVAILABLE", via: "system" });
+      throw new AppError("Sorry, this time was just taken. You are still on the waitlist.", 409);
     }
     throw err;
   } finally {
     await session.endSession();
   }
 
-  // The patient's original later slot is now free for the next person.
-  const original = await Appointment.findById(entry.appointmentId).select("clinicId doctorId date timeSlot").lean();
-  const [patient, clinic] = await Promise.all([
-    User.findById(entry.patientId).select("name phone").lean<{ name: string; phone?: string }>(),
-    Clinic.findById(entry.clinicId).select("name").lean<{ name: string }>(),
-  ]);
-  await Promise.allSettled([
-    original ? triggerWaitlist(String(original.clinicId), String(original.doctorId), original.date, original.timeSlot) : null,
-    notify(
-      patient,
-      t.appointmentConfirmedByDoctor(
-        patient?.name ?? "there",
-        formatDay(entry.offeredDate),
-        entry.offeredTimeSlot,
-        clinic?.name ?? "your clinic",
-        String(newAppointment!._id),
-      ),
-    ),
-  ]);
+  const booked = newAppointment! as { _id: Id; startsAt: Date };
+  // The offer is answered, and the old booking's buttons no longer apply.
+  await closeNotifications(entry._id, { action: "ACCEPT", ...by });
+  await closeNotifications(entry.appointmentId, { action: "CANCEL", ...by });
 
-  return { message: "Appointment confirmed!", appointment: newAppointment };
+  // The patient's original later slot is now free for the next person.
+  const offeredDate = entry.offeredDate;
+  const offeredTimeSlot = entry.offeredTimeSlot;
+  runInBackground("waitlist-accepted", async () => {
+    const [original, patient, doctor, clinic] = await Promise.all([
+      Appointment.findById(entry.appointmentId).select("clinicId doctorId date timeSlot").lean(),
+      User.findById(entry.patientId).select(NOTIFY_FIELDS).lean<Contact>(),
+      User.findById(entry.doctorId).select("name").lean<{ name: string }>(),
+      Clinic.findById(entry.clinicId).select("name").lean<{ name: string }>(),
+    ]);
+    await Promise.allSettled([
+      original ? triggerWaitlist(String(original.clinicId), String(original.doctorId), original.date, original.timeSlot) : null,
+      notifyUser(
+        patient,
+        "appointment_confirmed",
+        {
+          name: firstName(patient?.name),
+          doctor: doctor?.name ?? "your doctor",
+          clinic: clinic?.name ?? "your clinic",
+          day: formatDay(offeredDate),
+          time: offeredTimeSlot.slice(0, 5),
+        },
+        { ref: { model: "Appointment", id: booked._id }, expiresAt: booked.startsAt },
+      ),
+    ]);
+  });
+
+  return {
+    message: `Done. Your visit is now on ${formatDay(offeredDate)} at ${offeredTimeSlot.slice(0, 5)}.`,
+    appointment: newAppointment,
+  };
 }
 
 /** Open entries. Patients see their own, doctors theirs, admins the clinic's. */

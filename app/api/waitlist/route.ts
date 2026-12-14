@@ -7,6 +7,7 @@ import {
 } from "@/lib/auth/middleware";
 import { joinWaitlistSchema } from "@/lib/validations/waitlist.schema";
 import { getWaitlist, joinWaitlist } from "@/lib/services/waitlist.service";
+import { sweepSoon } from "@/lib/services/sweep.service";
 import { handleServiceError, readJson } from "@/lib/security/errors";
 
 export async function GET(req: NextRequest) {
@@ -22,6 +23,8 @@ export async function GET(req: NextRequest) {
   if (clinicError) return clinicError;
 
   try {
+    // Offers whose 45 minutes are up pass to the next patient.
+    sweepSoon();
     // Patients see their own entries, doctors theirs, admins the clinic's.
     const waitlist = await getWaitlist({ role: payload.role, userId: payload.userId, clinicId });
 

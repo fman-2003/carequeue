@@ -5,7 +5,7 @@ import {
   requireRole,
   requireClinic,
 } from "@/lib/auth/middleware";
-import { resolvePatientAccess } from "@/lib/auth/access";
+import { authorizeAppointment, resolvePatientAccess } from "@/lib/auth/access";
 import { visitRecordSchema } from "@/lib/validations/ehr.schema";
 import { getVisitRecords, createVisitRecord } from "@/lib/services/ehr.service";
 import { handleServiceError, readJson } from "@/lib/security/errors";
@@ -56,9 +56,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // The record names a patient, so confirm that patient belongs to this
-    // doctor's clinic before writing clinical notes against their id.
-    const access = await resolvePatientAccess(payload, parsed.data.patientId);
+    // Notes belong to a visit this doctor ran, with the patient still at
+    // this clinic. That holds even after the patient chose another doctor:
+    // a doctor keeps the notes of their own visits.
+    const access = await authorizeAppointment(payload, parsed.data.appointmentId, { clinical: true });
     if (access.error) return access.error;
 
     const record = await createVisitRecord(

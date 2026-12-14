@@ -26,6 +26,7 @@ import MedicalProfile from "@/lib/models/MedicalProfile";
 import ClinicTransfer, { TRANSFER_REASONS } from "@/lib/models/ClinicTransfer";
 import InviteCode from "@/lib/models/InviteCode";
 import { generateAllSlots } from "@/lib/utils/generateSlots";
+import { doctorSlots, doctorWorksOn, gridTimes, type ClinicHours } from "@/lib/utils/schedule";
 import { addDays, dateOnly, lagosToday, parseTimeSlot, slotTimes, weekday } from "@/lib/utils/time";
 import { predictNoShow, trainModel } from "@/lib/services/prediction.service";
 
@@ -184,6 +185,18 @@ function slotWeight(timeSlot: string) {
 
 const WEEKDAY_LOAD = [0, 1.25, 1.05, 1, 0.95, 0.85, 0.7];
 
+/**
+ * The last doctor at each clinic works part-time, so doctor hours show up
+ * in the data: every other clinic day, about four hours from the third slot.
+ */
+function scheduleOf(clinic: ClinicHours & { workingDays: number[] }, doctorIndex: number) {
+  if (doctorIndex !== DOCTORS_PER_CLINIC - 1) return null;
+  const times = gridTimes(clinic);
+  const start = Math.min(2, times.length - 2);
+  const end = Math.min(times.length - 1, start + Math.round(240 / clinic.slotDurationMinutes));
+  return { workingDays: clinic.workingDays.filter((_, i) => i % 2 === 0), startTime: times[start], endTime: times[end] };
+}
+
 function pickLeadDays() {
   const r = rand();
   if (r < 0.25) return int(0, 1);
@@ -255,6 +268,7 @@ async function seed() {
       role: "doctor",
       phone: phone(),
       clinicId: clinicIds[c],
+      schedule: scheduleOf(clinic, d),
       isVerified: true,
     })),
   ]);
@@ -363,6 +377,13 @@ async function seed() {
     const slots = generateAllSlots(clinic);
     const weights = slots.map(slotWeight);
     const capacity = slots.length * DOCTORS_PER_CLINIC;
+    // Each doctor is only booked inside their own days and hours.
+    const hours = new Map(
+      doctorIds[c].map((doctorId, d) => {
+        const schedule = scheduleOf(clinic, d);
+        return [String(doctorId), { schedule, slots: new Set(doctorSlots(clinic, schedule)) }];
+      }),
+    );
 
     for (let day = -PAST_DAYS; day <= FUTURE_DAYS; day++) {
       const ymd = addDays(today, day);
@@ -384,7 +405,8 @@ async function seed() {
         for (let tries = 0; tries < 12 && !doctorId; tries++) {
           const d = pick(doctorIds[c]);
           const s = faker.helpers.weightedArrayElement(slots.map((value, i) => ({ value, weight: weights[i] })));
-          if (!takenSlots.has(`${d}|${s}`)) {
+          const own = hours.get(String(d))!;
+          if (!takenSlots.has(`${d}|${s}`) && own.slots.has(s) && doctorWorksOn(ymd, clinic, own.schedule)) {
             doctorId = d;
             timeSlot = s;
           }

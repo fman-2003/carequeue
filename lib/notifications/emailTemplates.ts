@@ -19,8 +19,12 @@ function firstName(name: string) {
   return name.trim().split(/\s+/)[0] || "there";
 }
 
-function layout(paragraphs: string[], button?: { label: string; href: string }) {
-  const p = (text: string) => `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:${INK}">${text}</p>`;
+function layout(
+  paragraphs: string[],
+  button?: { label: string; href: string },
+) {
+  const p = (text: string) =>
+    `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:${INK}">${text}</p>`;
   const action = button
     ? `<p style="margin:24px 0"><a href="${escapeHtml(button.href)}" style="display:inline-block;background:${ACTION};color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:12px 22px;border-radius:10px">${button.label}</a></p>`
     : "";
@@ -33,22 +37,36 @@ ${paragraphs.slice(0, 1).map(p).join("")}${action}${paragraphs.slice(1).map(p).j
 </body></html>`;
 }
 
-export function resetPasswordEmail(to: string, name: string, link: string, minutes: number): Email {
+export function resetPasswordEmail(
+  to: string,
+  name: string,
+  link: string,
+  minutes: number,
+): Email {
   const hi = `Hi ${firstName(name)},`;
   const ask = `We got a request to reset your CareQueue password. The link works once, for the next ${minutes} minutes.`;
-  const ignore = "If you did not ask for this, you can ignore this email. Your password stays the same.";
+  const ignore =
+    "If you did not ask for this, you can ignore this email. Your password stays the same.";
   return {
     to,
     subject: "Reset your CareQueue password",
-    html: layout([`${escapeHtml(hi)}<br>${ask}`, `<span style="color:${MUTED}">${ignore}</span>`], { label: "Reset password", href: link }),
+    html: layout(
+      [
+        `${escapeHtml(hi)}<br>${ask}`,
+        `<span style="color:${MUTED}">${ignore}</span>`,
+      ],
+      { label: "Reset password", href: link },
+    ),
     text: `${hi}\n\n${ask}\n\n${link}\n\n${ignore}\n`,
   };
 }
 
 export function passwordChangedEmail(to: string, name: string): Email {
   const hi = `Hi ${firstName(name)},`;
-  const done = "Your CareQueue password was just changed, and your account was signed out on every other device.";
-  const help = "If this was not you, reset your password now from the sign-in page and contact your clinic.";
+  const done =
+    "Your CareQueue password was just changed, and your account was signed out on every other device.";
+  const help =
+    "If this was not you, reset your password now from the sign-in page and contact your clinic.";
   return {
     to,
     subject: "Your CareQueue password was changed",
