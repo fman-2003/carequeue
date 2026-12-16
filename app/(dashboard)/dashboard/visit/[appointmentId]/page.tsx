@@ -118,7 +118,11 @@ export default function VisitPage({ params }: { params: Promise<{ appointmentId:
 
 function VisitForm({ appointmentId, appointment, initial }: { appointmentId: string; appointment: Appointment; initial: VisitRecord | null }) {
   const patientId = appointment.patientId?._id;
-  const profile = useSWR<{ profile: MedicalProfile | null }>(patientId ? `/api/ehr/profile?patientId=${patientId}` : null, fetcher);
+  // A 404 means this patient chose another doctor: retrying will not change that.
+  const profile = useSWR<{ profile: MedicalProfile | null }>(patientId ? `/api/ehr/profile?patientId=${patientId}` : null, fetcher, {
+    shouldRetryOnError: false,
+  });
+  const recordHidden = profile.error instanceof ApiError && profile.error.status === 404;
   const [form, setForm] = useState(() => toForm(initial));
   const [exists, setExists] = useState(!!initial);
   const [rx, setRx] = useState<Rx>(EMPTY_RX);
@@ -289,7 +293,11 @@ function VisitForm({ appointmentId, appointment, initial }: { appointmentId: str
 
       {/* What a doctor must not miss, in view while writing. */}
       <DataCard title="Before you write" className="order-1 h-auto lg:sticky lg:top-4 lg:order-2">
-        {profile.error ? (
+        {recordHidden ? (
+          <p className="text-sm text-muted-foreground">
+            Only the patient&apos;s current doctor can see the full record. You can still write the notes for this visit.
+          </p>
+        ) : profile.error ? (
           <p className="text-sm text-error-text">{profile.error.message}</p>
         ) : !profile.data ? (
           <Skeleton className="h-24 w-full" />

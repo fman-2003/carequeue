@@ -79,8 +79,8 @@ export async function POST(req: NextRequest) {
 
     // The session, not the body, decides who may book for whom and at
     // which clinic — see createAppointment.
-    const appointment = await createAppointment(parsed.data, payload);
-    return NextResponse.json({ appointment }, { status: 201 });
+    const { appointment, doctorName } = await createAppointment(parsed.data, payload);
+    return NextResponse.json({ appointment, doctorName }, { status: 201 });
   } catch (err) {
     return handleServiceError("appointments POST", err, 400);
   }

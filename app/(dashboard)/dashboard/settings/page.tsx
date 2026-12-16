@@ -9,10 +9,11 @@ import { useSession } from "@/components/layout/SessionProvider";
 import ConfirmModal from "@/components/ConfirmModal";
 import ChangeClinicFlow from "@/components/clinic/ChangeClinicFlow";
 import { DataCard } from "@/components/dashboard/DataCard";
+import { PreferredDoctorCard } from "@/components/doctor/PreferredDoctorCard";
+import { noDoctorNote } from "@/components/doctor/PrivacyNote";
+import { ScheduleCard } from "@/components/doctor/ScheduleCard";
 import { Field, PasswordChecklist, PasswordInput, passwordRules } from "@/components/forms/fields";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
@@ -21,17 +22,16 @@ import { TRANSFER_RULES, type Language } from "@/lib/constants";
 
 /*
  * Account settings. Patients: their clinic (set once, then changed through
- * the guarded flow), preferred doctor and chat language. Doctors: their
- * clinic, read-only. Everyone: password.
+ * the guarded flow), their doctor (a request the doctor answers) and chat
+ * language. Doctors: their clinic, read-only, and their own days and
+ * hours. Everyone: password.
  */
 
 type Me = {
   clinicId?: string | { _id: string } | null;
-  preferredDoctorId?: string | { _id: string } | null;
   preferredLanguage?: Language;
 };
 type Clinic = { _id: string; name: string; state?: string };
-type Doctor = { _id: string; name: string };
 
 const idOf = (v: Me["clinicId"]) => (v ? (typeof v === "string" ? v : v._id) : "");
 const LANGUAGE_OPTIONS: { value: Language; label: string; note: string }[] = [
@@ -57,9 +57,10 @@ export default function SettingsPage() {
         <>
           {role !== "admin" && <ClinicCard role={role} clinicId={clinicId} onChanged={() => me.mutate()} />}
           {role === "patient" && clinicId && (
-            // Keyed by clinic so a clinic change resets the choice.
-            <PreferredDoctorCard key={clinicId} current={idOf(user.preferredDoctorId)} onSaved={() => me.mutate()} />
+            // Keyed by clinic so a clinic change resets the card.
+            <PreferredDoctorCard key={clinicId} onChanged={() => me.mutate()} />
           )}
+          {role === "doctor" && clinicId && <ScheduleCard />}
           {role === "patient" && <LanguageCard current={user.preferredLanguage ?? "en"} onSaved={() => me.mutate()} />}
         </>
       )}
@@ -161,64 +162,11 @@ function ClinicCard({ role, clinicId, onChanged }: { role: string; clinicId: str
       {confirming && (
         <ConfirmModal
           title={`Choose ${clinics.find((c) => c._id === choice)?.name ?? "this clinic"}?`}
-          message={`Later changes are limited to ${TRANSFER_RULES.maxPerYear} in 12 months.`}
+          message={`Later changes are limited to ${TRANSFER_RULES.maxPerYear} in 12 months. You start with no preferred doctor. ${noDoctorNote(clinics.find((c) => c._id === choice)?.name)}`}
           confirmText="Save clinic"
           onConfirm={setFirstClinic}
           onCancel={() => setConfirming(false)}
         />
-      )}
-    </DataCard>
-  );
-}
-
-function PreferredDoctorCard({ current, onSaved }: { current: string; onSaved: () => void }) {
-  const { data, error } = useSWR<{ doctors: Doctor[] }>("/api/users", fetcher);
-  const [choice, setChoice] = useState(current);
-  const [saving, setSaving] = useState(false);
-  const doctors = data?.doctors ?? [];
-
-  async function save() {
-    setSaving(true);
-    try {
-      await api("/api/users/preferred-doctor", { method: "PATCH", body: JSON.stringify({ preferredDoctorId: choice || null }) });
-      toast.success(choice ? "Preferred doctor saved" : "Preferred doctor removed");
-      onSaved();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Could not save. Please try again.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const options = [{ _id: "", name: "No preference" }, ...doctors];
-
-  return (
-    <DataCard title="Preferred doctor" description="Booking starts with this doctor. You can still see others.">
-      {error ? (
-        <p className="text-sm text-error-text">{error.message}</p>
-      ) : !data ? (
-        <Skeleton className="h-24 w-full" />
-      ) : doctors.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Your clinic has no doctors yet.</p>
-      ) : (
-        <div className="space-y-4">
-          <RadioGroup value={choice} onValueChange={setChoice} className="grid gap-2 sm:grid-cols-2" aria-label="Preferred doctor">
-            {options.map((d) => (
-              <Label
-                key={d._id || "none"}
-                className="flex cursor-pointer items-center gap-3 rounded-lg border border-border px-3 py-2.5 font-normal has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent"
-              >
-                <RadioGroupItem value={d._id} />
-                <span className={cn(!d._id && "text-muted-foreground")}>{d.name}</span>
-              </Label>
-            ))}
-          </RadioGroup>
-          <div className="flex justify-end">
-            <Button onClick={save} disabled={saving || choice === current}>
-              {saving ? "Saving…" : "Save"}
-            </Button>
-          </div>
-        </div>
       )}
     </DataCard>
   );

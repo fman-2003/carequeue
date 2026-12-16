@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
+import Link from "next/link";
 import useSWR from "swr";
 import { CirclePlus, Hourglass } from "lucide-react";
 import { toast } from "sonner";
 import PageTour from "@/components/ui/PageTour";
+import { Countdown } from "@/components/notifications/Countdown";
 import { DataCard, EmptyNote } from "@/components/dashboard/DataCard";
 import { TimelineList } from "@/components/dashboard/Timeline";
 import { Badge } from "@/components/ui/badge";
@@ -19,9 +21,9 @@ import { formatDay } from "@/lib/utils/time";
 
 /*
  * The patient's waitlist. Joining puts a confirmed booking in line for an
- * earlier free time with the same doctor. When one opens, WhatsApp sends an
- * offer that stays open for a short time (the countdown here). The list
- * refreshes every 30 seconds to pick up offers.
+ * earlier free time with the same doctor. When one opens, an offer arrives
+ * in Notifications and on WhatsApp, open for 45 minutes (the countdown
+ * here). The list refreshes every 30 seconds to pick up offers.
  */
 
 type Entry = {
@@ -49,7 +51,7 @@ export default function WaitlistPage() {
 
       <DataCard
         title="Your waitlist"
-        description="Wait for an earlier time with your doctor. When one opens, WhatsApp sends you an offer to accept or decline."
+        description="Wait for an earlier time with your doctor. When one opens, we send you an offer in Notifications and on WhatsApp. Answer it in either place."
         action={
           <Button size="sm" onClick={() => setJoinOpen(true)}>
             <CirclePlus /> Join the waitlist
@@ -76,7 +78,20 @@ export default function WaitlistPage() {
               detail: `Your visit: ${formatDay(e.date)}${e.timeSlot ? ` · ${e.timeSlot.slice(0, 5)}` : ""}`,
               aside:
                 e.status === "notified" && e.expiresAt ? (
-                  <Countdown expiresAt={e.expiresAt} waitlistId={e._id} onExpired={() => mutate()} />
+                  <span className="flex flex-wrap items-center justify-end gap-2">
+                    <Countdown
+                      expiresAt={e.expiresAt}
+                      onEnd={() =>
+                        // The offer lapsed: hand the slot to the next patient now.
+                        void api(`/api/waitlist/${e._id}/expire`, { method: "POST" })
+                          .catch(() => {})
+                          .finally(() => mutate())
+                      }
+                    />
+                    <Button size="xs" asChild>
+                      <Link href="/dashboard/notifications">Respond</Link>
+                    </Button>
+                  </span>
                 ) : (
                   <Badge variant="secondary">
                     <Hourglass /> Waiting
@@ -94,45 +109,6 @@ export default function WaitlistPage() {
         onJoined={() => mutate()}
       />
     </div>
-  );
-}
-
-/** Time left on an offer. At zero it tells the server the offer lapsed, once. */
-function Countdown({ expiresAt, waitlistId, onExpired }: { expiresAt: string; waitlistId: string; onExpired: () => void }) {
-  const [now, setNow] = useState(() => Date.now());
-  const fired = useRef(false);
-  const left = new Date(expiresAt).getTime() - now;
-  const expired = left <= 0;
-
-  useEffect(() => {
-    if (expired) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [expired]);
-
-  useEffect(() => {
-    if (!expired || fired.current) return;
-    fired.current = true;
-    api(`/api/waitlist/${waitlistId}/expire`, { method: "POST" })
-      .catch(() => {})
-      .finally(onExpired);
-  }, [expired, waitlistId, onExpired]);
-
-  const mins = Math.max(0, Math.floor(left / 60_000));
-  const secs = Math.max(0, Math.floor((left % 60_000) / 1000));
-  return (
-    <Badge className={left < 10 * 60_000 ? "bg-error-light text-error-text" : "bg-warning-light text-warning-text"}>
-      {expired ? (
-        "Offer ended"
-      ) : (
-        <>
-          Offer ends in{" "}
-          <span className="font-mono tabular-nums">
-            {mins}:{String(secs).padStart(2, "0")}
-          </span>
-        </>
-      )}
-    </Badge>
   );
 }
 
@@ -161,7 +137,7 @@ function JoinDialog({
     setBusy(true);
     try {
       await api(WAITLIST_URL, { method: "POST", body: JSON.stringify({ appointmentId: choice }) });
-      toast.success("You are on the waitlist. We'll message you on WhatsApp if a time opens.");
+      toast.success("You are on the waitlist. If a time opens, we will tell you in Notifications and on WhatsApp.");
       setChoice("");
       onOpenChange(false);
       onJoined();

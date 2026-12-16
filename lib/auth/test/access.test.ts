@@ -19,7 +19,8 @@ vi.mock("@/lib/models/User", () => ({ default: mocks.user }));
 vi.mock("@/lib/models/Appointment", () => ({ default: mocks.appointment }));
 vi.mock("@/lib/models/RecordAccessLog", () => ({ default: mocks.accessLog }));
 
-import { resolvePatientAccess, authorizeAppointment } from "../access";
+import mongoose from "mongoose";
+import { resolvePatientAccess, authorizeAppointment, isPatientAtClinic } from "../access";
 
 const PATIENT_A = "652f1a2b3c4d5e6f70819200";
 const PATIENT_B = "652f1a2b3c4d5e6f70819201";
@@ -97,12 +98,28 @@ describe("resolvePatientAccess", () => {
     expect(result.error).toBeNull();
     expect(result.patientId).toBe(PATIENT_A);
     // The clinic filter is the authorization check, and it comes from the
-    // token — not from the request.
+    // token — not from the request. The patient must also have chosen this
+    // doctor, or no doctor (null also matches a missing field).
     expect(mocks.user.exists).toHaveBeenCalledWith({
       _id: PATIENT_A,
       role: "patient",
       clinicId: CLINIC_A,
+      preferredDoctorId: { $in: [DOCTOR, null] },
     });
+  });
+
+  it("refuses a doctor reaching a patient who chose another doctor", async () => {
+    // The patient is at the clinic, but the doctor filter matches nothing.
+    mocks.user.exists.mockResolvedValue(null);
+
+    const result = await resolvePatientAccess(
+      { sv: 0, userId: DOCTOR, email: "d@test", role: "doctor", clinicId: CLINIC_A },
+      PATIENT_A,
+    );
+
+    expect(result.patientId).toBeNull();
+    // 404, the same as "no such patient", so ids cannot be tested.
+    expect(result.error?.status).toBe(404);
   });
 
   it("refuses a doctor reaching a patient at another clinic", async () => {
@@ -135,6 +152,26 @@ describe("resolvePatientAccess", () => {
     );
     expect(result.patientId).toBeNull();
     expect(result.error?.status).toBe(400);
+    expect(mocks.user.exists).not.toHaveBeenCalled();
+  });
+});
+
+describe("isPatientAtClinic", () => {
+  beforeEach(() => {
+    mocks.connectDB.mockResolvedValue(undefined);
+  });
+
+  // Ids read from the database are ObjectIds, not text. Refusing them
+  // once blocked doctors from confirming or cancelling any visit.
+  it("accepts an id read from the database", async () => {
+    mocks.user.exists.mockResolvedValue({ _id: PATIENT_A });
+    expect(await isPatientAtClinic(new mongoose.Types.ObjectId(PATIENT_A), CLINIC_A)).toBe(true);
+    expect(mocks.user.exists).toHaveBeenCalledWith({ _id: PATIENT_A, role: "patient", clinicId: CLINIC_A });
+  });
+
+  it("refuses an operator object or a short string, without a lookup", async () => {
+    expect(await isPatientAtClinic({ $ne: null }, CLINIC_A)).toBe(false);
+    expect(await isPatientAtClinic("abcdefghijkl", CLINIC_A)).toBe(false);
     expect(mocks.user.exists).not.toHaveBeenCalled();
   });
 });

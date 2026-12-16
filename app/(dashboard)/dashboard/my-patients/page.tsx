@@ -20,12 +20,27 @@ import { TOURS } from "@/lib/tour";
 import { fetcher } from "@/lib/hooks/fetcher";
 
 /*
- * A doctor's patients (those who chose them as preferred doctor), and each
- * patient's chart in a side sheet: health profile, every visit from every
- * clinic, documents. Opening a chart is logged for the patient to see.
+ * A doctor's patients in two lists: those who chose this doctor, and those
+ * who chose no doctor (every doctor at the clinic may help them). Each
+ * patient's chart opens in a side sheet: health profile, every visit from
+ * every clinic, documents. Opening a chart is logged for the patient to see.
  */
 
 type Patient = { _id: string; name: string; email?: string; phone?: string };
+type List = "mine" | "open";
+
+const LISTS: Record<List, { title: string; description: string; empty: string }> = {
+  mine: {
+    title: "Patients who chose you",
+    description: "Open a patient to see their health profile, visits from every clinic, and documents.",
+    empty: "No patient has chosen you as their doctor yet.",
+  },
+  open: {
+    title: "Patients with no preferred doctor",
+    description: "These patients chose no doctor, so every doctor at your clinic can see their records.",
+    empty: "Every patient at your clinic has chosen a doctor.",
+  },
+};
 
 const initials = (name: string) =>
   name
@@ -36,23 +51,31 @@ const initials = (name: string) =>
 
 export default function MyPatientsPage() {
   const { clinicId, role } = useSession();
-  const { data, error } = useSWR<{ patients: Patient[] }>("/api/doctors/my-patients", fetcher);
+  const { data, error } = useSWR<{ patients: Patient[]; open: Patient[] }>("/api/doctors/my-patients", fetcher);
+  const [list, setList] = useState<List>("mine");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Patient | null>(null);
+  const copy = LISTS[list];
 
   const patients = useMemo(() => {
-    const all = data?.patients ?? [];
+    const all = (list === "mine" ? data?.patients : data?.open) ?? [];
     const q = search.trim().toLowerCase();
     if (!q) return all;
     return all.filter((p) => [p.name, p.email, p.phone].some((v) => v?.toLowerCase().includes(q)));
-  }, [data, search]);
+  }, [data, list, search]);
 
   return (
     <ClinicGuard hasClinic={!!clinicId} role={role}>
       <PageTour tourId="doctor-my-patients" steps={TOURS.doctor["my-patients"]} />
+      <Tabs value={list} onValueChange={(value) => setList(value as List)} className="mb-4">
+        <TabsList>
+          <TabsTrigger value="mine">My patients{data && ` (${data.patients.length})`}</TabsTrigger>
+          <TabsTrigger value="open">No preferred doctor{data && ` (${data.open.length})`}</TabsTrigger>
+        </TabsList>
+      </Tabs>
       <DataCard
-        title="Patients who chose you"
-        description="Open a patient to see their health profile, visits from every clinic, and documents."
+        title={copy.title}
+        description={copy.description}
         action={
           <div className="w-full sm:w-72">
             <SearchInput placeholder="Search by name, email or phone" onSearch={setSearch} />
@@ -71,7 +94,7 @@ export default function MyPatientsPage() {
             ))}
           </div>
         ) : patients.length === 0 ? (
-          <EmptyNote>{search ? "No patients match your search." : "No patient has chosen you as their doctor yet."}</EmptyNote>
+          <EmptyNote>{search ? "No patients match your search." : copy.empty}</EmptyNote>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {patients.map((p) => (

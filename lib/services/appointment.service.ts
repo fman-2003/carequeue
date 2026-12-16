@@ -3,14 +3,17 @@ import Appointment from "@/lib/models/Appointment";
 import User from "@/lib/models/User";
 import Clinic from "@/lib/models/Clinic";
 import VisitRecord from "@/lib/models/VisitRecord";
+import DoctorRequest from "@/lib/models/DoctorRequest";
 import { AppError } from "@/lib/security/errors";
 import { predictNoShow } from "@/lib/services/prediction.service";
 import { afterBooking, afterStatusChange, type AppointmentLike } from "@/lib/services/appointment-events";
+import { closeNotifications } from "@/lib/services/notification.service";
 import { runInBackground } from "@/lib/utils/background";
-import { isBookableSlot } from "@/lib/utils/generateSlots";
-import { visiblePatient } from "@/lib/auth/access";
+import { isBookableSlot, type ClinicHours, type DoctorSchedule } from "@/lib/utils/generateSlots";
+import { isPatientAtClinic, visiblePatient } from "@/lib/auth/access";
 import { addDays, dateOnly, lagosToday, slotTimes, toYmd } from "@/lib/utils/time";
 import { ACTIVE_STATUSES, type AppointmentStatus } from "@/lib/constants";
+import type { Channel } from "@/lib/notifications/catalog";
 import type { CreateAppointmentInput, ListAppointmentsQuery } from "@/lib/validations/appointment.schema";
 
 /** Who is asking. Built from the verified session, never from the body. */
@@ -151,12 +154,40 @@ export async function getAppointmentForViewer(id: string, viewer: Viewer) {
 
 // ─── booking ─────────────────────────────────────────────────────────
 
+type BookableDoctor = { _id: unknown; name: string; schedule?: DoctorSchedule | null };
+
+/**
+ * With "any available doctor": the doctors free at that time, the one
+ * with the fewest bookings that day first, so work is shared out. One query.
+ */
+async function leastBusyFirst(doctors: BookableDoctor[], date: string, timeSlot: string) {
+  const startsAt = slotTimes(date, timeSlot).startsAt.getTime();
+  const sameDay = await Appointment.find({
+    doctorId: { $in: doctors.map((d) => d._id) },
+    date: dateOnly(date),
+    status: { $in: ACTIVE_STATUSES },
+  })
+    .select("doctorId startsAt")
+    .lean<{ doctorId: unknown; startsAt: Date }[]>();
+
+  const busy = new Set(sameDay.filter((a) => a.startsAt.getTime() === startsAt).map((a) => String(a.doctorId)));
+  const load = new Map<string, number>();
+  for (const a of sameDay) load.set(String(a.doctorId), (load.get(String(a.doctorId)) ?? 0) + 1);
+
+  return doctors
+    .filter((d) => !busy.has(String(d._id)))
+    .sort((a, b) => (load.get(String(a._id)) ?? 0) - (load.get(String(b._id)) ?? 0));
+}
+
 /**
  * Books an appointment. The session decides who may book for whom: a
- * patient books for themselves; a doctor books in their own clinic. The
- * slot must be a real, future, open slot. Double booking is stopped by
- * the unique indexes on the collection, so two requests racing for one
- * slot cannot both succeed.
+ * patient books for themselves; a doctor books their own patients, or
+ * patients with no preferred doctor, with themselves. A patient with a
+ * preferred doctor books only that doctor; one without may pick a doctor
+ * or "any", and the app picks a free one. The slot must be inside the
+ * doctor's own days and hours. Double booking is stopped by the unique
+ * indexes on the collection, so two requests racing for one slot cannot
+ * both succeed.
  */
 export async function createAppointment(data: CreateAppointmentInput, viewer: Viewer) {
   await connectDB();
@@ -170,24 +201,55 @@ export async function createAppointment(data: CreateAppointmentInput, viewer: Vi
   if (viewer.role === "patient" && data.patientId !== viewer.userId) {
     throw new AppError("You can only book appointments for yourself", 403);
   }
+  if (viewer.role === "doctor" && data.doctorId !== viewer.userId) {
+    throw new AppError("Doctors book visits with themselves.", 403);
+  }
 
-  const [patientHere, doctorHere, clinic] = await Promise.all([
-    User.exists({ _id: data.patientId, role: "patient", clinicId: viewer.clinicId }),
-    User.exists({ _id: data.doctorId, role: "doctor", clinicId: viewer.clinicId }),
-    Clinic.findOne({ _id: viewer.clinicId, isActive: true }).lean<{
-      openingTime: string;
-      closingTime: string;
-      slotDurationMinutes: number;
-      workingDays: number[];
-    }>(),
+  const now = new Date();
+  const [patient, clinic, waiting] = await Promise.all([
+    User.findOne({ _id: data.patientId, role: "patient", clinicId: viewer.clinicId })
+      .select("preferredDoctorId")
+      .lean<{ preferredDoctorId?: unknown }>(),
+    Clinic.findOne({ _id: viewer.clinicId, isActive: true }).lean<ClinicHours>(),
+    DoctorRequest.exists({ patientId: data.patientId, status: "pending", expiresAt: { $gt: now } }),
   ]);
-  if (!patientHere) throw new AppError("Patient not found at this clinic", 404);
-  if (!doctorHere) throw new AppError("Doctor not found at this clinic", 404);
+  const preferred = patient?.preferredDoctorId ? String(patient.preferredDoctorId) : null;
+  // A doctor only reaches their own patients and those with no doctor.
+  // The same answer as "no such patient", so ids cannot be tested.
+  if (!patient || (viewer.role === "doctor" && preferred && preferred !== viewer.userId)) {
+    throw new AppError("Patient not found at this clinic", 404);
+  }
   if (!clinic) throw new AppError("Clinic not found", 404);
 
-  if (!isBookableSlot(clinic, data.date, data.timeSlot)) {
+  // A request for a new doctor is waiting: booking now could break the
+  // rule that a patient has no visits with another doctor when it is accepted.
+  if (waiting) {
+    throw new AppError(
+      viewer.role === "patient"
+        ? "Booking is paused while your doctor request waits for an answer. Withdraw the request in Settings to book now."
+        : "This patient is waiting for a doctor to accept them, so booking is paused.",
+      409,
+    );
+  }
+  if (viewer.role === "patient" && preferred && data.doctorId !== preferred) {
+    throw new AppError("You can only book with your own doctor. To see another doctor, change your doctor in Settings.", 403);
+  }
+
+  const anyDoctor = data.doctorId === "any";
+  const doctors = await User.find({
+    role: "doctor",
+    clinicId: viewer.clinicId,
+    ...(anyDoctor ? {} : { _id: data.doctorId }),
+  })
+    .select("name schedule")
+    .lean<BookableDoctor[]>();
+  if (!doctors.length) throw new AppError(anyDoctor ? "This clinic has no doctors yet." : "Doctor not found at this clinic", 404);
+
+  const working = doctors.filter((d) => isBookableSlot(clinic, data.date, data.timeSlot, { schedule: d.schedule }));
+  if (!working.length) {
     throw new AppError("That time is not open for booking. Please pick a free slot.", 422);
   }
+  const candidates = anyDoctor ? await leastBusyFirst(working, data.date, data.timeSlot) : working;
 
   // Never blocks a booking: with no trained model, the risk stays empty.
   const assessment = await predictNoShow(data.patientId, dateOnly(data.date), new Date(), data.timeSlot).catch((err) => {
@@ -196,35 +258,36 @@ export async function createAppointment(data: CreateAppointmentInput, viewer: Vi
   });
 
   let appointment;
-  try {
-    appointment = await Appointment.create({
-      patientId: data.patientId,
-      clinicId: data.clinicId,
-      doctorId: data.doctorId,
-      date: dateOnly(data.date),
-      timeSlot: data.timeSlot,
-      reason: data.reason,
-      // A doctor booking is confirmed straight away; a patient's waits
-      // for the doctor.
-      status: viewer.role === "doctor" ? "confirmed" : "pending",
-      noShowRisk: assessment?.score,
-    });
-  } catch (err) {
-    const dup = err as { code?: number; keyPattern?: Record<string, unknown> };
-    if (dup.code === 11000) {
-      throw new AppError(
-        dup.keyPattern?.doctorId
-          ? "That slot was just taken. Please pick another time."
-          : "This patient already has an appointment on that day.",
-        409,
-      );
+  let doctorName = "";
+  for (const doctor of candidates) {
+    try {
+      doctorName = doctor.name;
+      appointment = await Appointment.create({
+        patientId: data.patientId,
+        clinicId: data.clinicId,
+        doctorId: doctor._id,
+        date: dateOnly(data.date),
+        timeSlot: data.timeSlot,
+        reason: data.reason,
+        // A doctor booking is confirmed straight away; a patient's waits
+        // for the doctor.
+        status: viewer.role === "doctor" ? "confirmed" : "pending",
+        noShowRisk: assessment?.score,
+      });
+      break;
+    } catch (err) {
+      const dup = err as { code?: number; keyPattern?: Record<string, unknown> };
+      if (dup.code !== 11000) throw err;
+      if (!dup.keyPattern?.doctorId) throw new AppError("This patient already has an appointment on that day.", 409);
+      // This doctor was booked a moment ago. With "any", try the next free one.
     }
-    throw err;
   }
+  if (!appointment) throw new AppError("That slot was just taken. Please pick another time.", 409);
 
   const saved = appointment.toObject() as AppointmentLike;
   runInBackground("appointment-booked", () => afterBooking(saved, Boolean(assessment?.highRisk)));
-  return appointment;
+  // The name matters with "any": only the server knows which doctor was free.
+  return { appointment, doctorName };
 }
 
 // ─── status changes ──────────────────────────────────────────────────
@@ -238,15 +301,26 @@ const NEXT_STATUS: Record<AppointmentStatus, AppointmentStatus[]> = {
   "no-show": [],
 };
 
+/** How a status change closes the notifications about the visit. */
+const CLOSED_AS: Partial<Record<AppointmentStatus, string>> = {
+  confirmed: "CONFIRM",
+  cancelled: "CANCEL",
+  completed: "COMPLETE",
+  "no-show": "NO_SHOW",
+};
+
 /**
  * The one way an appointment's status changes: dashboard, WhatsApp
- * buttons and clinic transfers all come through here. The caller has
- * already checked that the actor may touch this appointment.
+ * buttons and the chat all come through here. The caller has already
+ * checked that the actor may touch this appointment (see
+ * changeStatusAsDoctor and cancelAsPatient). `actor` says who did it and
+ * from where, for the "Confirmed in the app" line on notifications.
  */
 export async function changeAppointmentStatus(
   id: string,
   next: AppointmentStatus,
   actorRole: "patient" | "doctor" | "system",
+  actor: { userId?: string; via?: Channel } = {},
 ) {
   await connectDB();
 
@@ -277,6 +351,48 @@ export async function changeAppointmentStatus(
   ).lean<AppointmentLike>();
   if (!updated) throw new AppError("This appointment was just changed. Refresh and try again.", 409);
 
+  // Buttons about the old status stop working, in the app and on
+  // WhatsApp, before the response: a refresh shows them closed.
+  await closeNotifications(updated._id, {
+    action: CLOSED_AS[next] ?? "UNAVAILABLE",
+    via: actor.via ?? (actorRole === "system" ? "system" : "app"),
+    actorId: actor.userId,
+    actorRole,
+  });
+
   runInBackground("appointment-status", () => afterStatusChange(updated, current.status));
   return updated;
+}
+
+/**
+ * A doctor changing one of their own visits. The visit must be theirs, at
+ * their clinic, and the patient must still be at that clinic.
+ */
+export async function changeStatusAsDoctor(
+  appointmentId: string,
+  doctor: { userId: string; clinicId?: string | null },
+  next: AppointmentStatus,
+  via: Channel = "app",
+) {
+  await connectDB();
+  const appointment = doctor.clinicId
+    ? await Appointment.findOne({ _id: appointmentId, doctorId: doctor.userId, clinicId: doctor.clinicId })
+        .select("patientId")
+        .lean<{ patientId: unknown }>()
+    : null;
+  if (!appointment) throw new AppError("Appointment not found", 404);
+  if (!(await isPatientAtClinic(appointment.patientId, doctor.clinicId ?? undefined))) {
+    throw new AppError("This patient has moved to another clinic.", 403);
+  }
+  return changeAppointmentStatus(appointmentId, next, "doctor", { userId: doctor.userId, via });
+}
+
+/** A patient cancelling one of their own visits. */
+export async function cancelAsPatient(appointmentId: string, patientId: string, via: Channel = "app") {
+  await connectDB();
+  // Matched on patientId: a patient can only cancel their own booking.
+  if (!(await Appointment.exists({ _id: appointmentId, patientId }))) {
+    throw new AppError("Appointment not found", 404);
+  }
+  return changeAppointmentStatus(appointmentId, "cancelled", "patient", { userId: patientId, via });
 }

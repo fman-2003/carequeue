@@ -61,6 +61,25 @@ export const TRANSFER_RULES = {
   blockWithinHours: 24,
 } as const;
 
+/** A patient's request for a doctor expires if the doctor does not answer in this many days. */
+export const DOCTOR_REQUEST_DAYS = 3;
+
+/**
+ * Reasons a doctor can pick when declining a patient. `short` fits a
+ * WhatsApp list row (24 characters); `text` is what the patient reads.
+ */
+export const DOCTOR_DECLINE_REASONS = {
+  too_many_patients: { short: "Too many patients", text: "I have too many patients right now." },
+  unavailable: { short: "Not available now", text: "I am away or on leave for a while." },
+  not_my_specialty: { short: "Outside my specialty", text: "Your needs are outside my area of practice." },
+  hours_dont_fit: { short: "Hours may not suit you", text: "My clinic days and hours may not suit you." },
+  conflict_of_interest: { short: "Conflict of interest", text: "I know you personally, so another doctor is better for you." },
+  leaving_clinic: { short: "Leaving this clinic", text: "I am leaving this clinic soon." },
+  other: { short: "Other reason", text: "Please ask the clinic for details." },
+} as const;
+export type DoctorDeclineReason = keyof typeof DOCTOR_DECLINE_REASONS;
+export const DECLINE_REASON_KEYS = Object.keys(DOCTOR_DECLINE_REASONS) as DoctorDeclineReason[];
+
 /** Upload size limits, checked by the server (lib/security/fileValidation.ts) and shown in the forms. */
 export const AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 export const DOCUMENT_MAX_BYTES = 15 * 1024 * 1024;

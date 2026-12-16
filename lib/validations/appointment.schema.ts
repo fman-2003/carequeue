@@ -27,7 +27,8 @@ const day = z
 export const createAppointmentSchema = z.object({
   patientId: objectId,
   clinicId: objectId,
-  doctorId: objectId,
+  // "any": a patient with no preferred doctor lets the app pick a free one.
+  doctorId: z.union([objectId, z.literal("any")]),
   date: day,
   timeSlot,
   reason: z.string().trim().max(500).optional(),

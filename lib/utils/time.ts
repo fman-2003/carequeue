@@ -20,6 +20,13 @@ export function timeToMinutes(time: string): number {
   return h * 60 + m;
 }
 
+/** 510 -> "08:30" */
+export function minutesToTime(minutes: number): string {
+  const h = Math.floor(minutes / 60).toString().padStart(2, "0");
+  const m = (minutes % 60).toString().padStart(2, "0");
+  return `${h}:${m}`;
+}
+
 /** "08:00 - 08:30" -> { start: 480, end: 510 } */
 export function parseTimeSlot(timeSlot: string): { start: number; end: number } {
   const [start, end] = timeSlot.split("-").map((part) => timeToMinutes(part.trim()));
@@ -60,6 +67,18 @@ export function addDays(ymd: string, days: number): string {
 /** Day of week (0 = Sunday) of a "YYYY-MM-DD" string. */
 export function weekday(ymd: string): number {
   return dateOnly(ymd).getUTCDay();
+}
+
+/** A moment as "10 Dec, 10:42", in Lagos time. For calendar days use formatDay. */
+export function formatMoment(date: Date | string): string {
+  return new Date(date).toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Africa/Lagos",
+  });
 }
 
 /** "Thu, 03 Dec 2026". Read in UTC because `date` is a calendar day stored at UTC midnight. */

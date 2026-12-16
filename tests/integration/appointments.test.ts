@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import Appointment from "@/lib/models/Appointment";
+import User from "@/lib/models/User";
 import {
   changeAppointmentStatus,
   createAppointment,
@@ -17,7 +18,7 @@ function book(patient: Actor, doctor: Actor, date: string, timeSlot: string, by:
   return createAppointment(
     { patientId: patient.userId, clinicId: by.clinicId, doctorId: doctor.userId, date, timeSlot },
     by,
-  );
+  ).then((booked) => booked.appointment);
 }
 
 beforeAll(async () => {
@@ -190,5 +191,54 @@ describe("listing", () => {
   it("gives a role with no scope nothing", async () => {
     const page = await listAppointments({ userId: world.adminA.userId, role: "receptionist", clinicId: world.clinicA.id }, { page: 1, limit: 10 });
     expect(page.items).toHaveLength(0);
+  });
+});
+
+describe("doctor hours and doctor choice", () => {
+  /** The first day on `dow` (0 = Sunday) from two weeks out, clear of the bookings above. */
+  const nextOn = (dow: number) => {
+    let day = workingDay(10);
+    while (weekday(day) !== dow) day = addDays(day, 1);
+    return day;
+  };
+  const any = (patient: Actor, date: string, timeSlot: string) =>
+    createAppointment({ patientId: patient.userId, clinicId: world.clinicA.id, doctorId: "any", date, timeSlot }, patient);
+
+  beforeAll(async () => {
+    // Doctor A2 works Tuesdays and Thursdays, 09:00 to 12:00.
+    await User.updateOne({ _id: world.doctorA2.userId }, { $set: { schedule: { workingDays: [2, 4], startTime: "09:00", endTime: "12:00" } } });
+  });
+
+  it("books a doctor only inside their own days and hours", async () => {
+    const p4 = world.patients[3];
+    expect(await statusOf(book(p4, world.doctorA2, nextOn(1), "09:00 - 09:30"))).toBe(422); // Monday: off
+    expect(await statusOf(book(p4, world.doctorA2, nextOn(2), "12:00 - 12:30"))).toBe(422); // after 12:00
+    expect(await statusOf(book(p4, world.doctorA2, nextOn(2), "11:30 - 12:00"))).toBe(200); // the last slot
+  });
+
+  it("books 'any available doctor' with a free doctor, and says who", async () => {
+    const [p1, p2, p3] = world.patients;
+    const day = nextOn(2);
+    // Both at once: one doctor is taken, and the other booking moves to the next free doctor.
+    const [first, second] = await Promise.all([any(p1, day, "10:00 - 10:30"), any(p2, day, "10:00 - 10:30")]);
+    expect(String(first.appointment.doctorId)).not.toBe(String(second.appointment.doctorId));
+    expect([first.doctorName, second.doctorName].sort()).toEqual(["Doctor A1", "Doctor A2"]);
+
+    // Both doctors are now taken at that time.
+    expect(await statusOf(any(p3, day, "10:00 - 10:30"))).toBe(409);
+    // Doctor A2 is off on Mondays, so only Doctor A1 can take this one.
+    expect((await any(p3, nextOn(1), "14:00 - 14:30")).doctorName).toBe("Doctor A1");
+  });
+
+  it("keeps a patient with a doctor to that doctor", async () => {
+    const p1 = world.patients[0];
+    await User.updateOne({ _id: p1.userId }, { $set: { preferredDoctorId: world.doctorA1.userId } });
+    const day = nextOn(4);
+
+    expect(await statusOf(book(p1, world.doctorA2, day, "09:00 - 09:30"))).toBe(403);
+    expect(await statusOf(any(p1, day, "09:00 - 09:30"))).toBe(403);
+    // Doctor A2 cannot book them either: they are Doctor A1's patient.
+    expect(await statusOf(book(p1, world.doctorA2, day, "09:00 - 09:30", world.doctorA2))).toBe(404);
+    expect(await statusOf(book(p1, world.doctorA1, day, "09:00 - 09:30"))).toBe(200);
   });
 });

@@ -11,6 +11,7 @@ import PageTour from "@/components/ui/PageTour";
 import { Button } from "@/components/ui/button";
 import { useAnalytics } from "@/lib/hooks/useAnalytics";
 import { fetcher } from "@/lib/hooks/fetcher";
+import { doctorTitle } from "@/lib/utils/text";
 import { TOURS } from "@/lib/tour";
 import { StatCard } from "@/components/dashboard/StatCard";
 import { TrendChart, type TrendPoint } from "@/components/dashboard/TrendChart";
@@ -20,6 +21,9 @@ import { PeakHoursHeatmap } from "@/components/dashboard/PeakHoursHeatmap";
 import { RangeControl } from "@/components/dashboard/RangeControl";
 import { Timeline } from "@/components/dashboard/Timeline";
 import { DataCard } from "@/components/dashboard/DataCard";
+import { PrivacyNote } from "@/components/doctor/PrivacyNote";
+import { DOCTOR_STATUS_URL, type DoctorStatus } from "@/components/doctor/types";
+import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/dashboard/StatusBadge";
 import { formatNumber, formatPercent, shortDate, trendOf } from "@/components/dashboard/format";
 import type { AdminAnalytics, AnalyticsRange, DoctorAnalytics, PatientAnalytics } from "@/lib/services/analytics.service";
@@ -233,12 +237,8 @@ function DoctorOverview() {
   );
 }
 
-type Me = { user?: { preferredDoctorId?: { name: string; email?: string; phone?: string } | null } };
-
 function PatientOverview() {
   const { data, error } = useAnalytics<PatientAnalytics>();
-  const { data: me } = useSWR<Me>("/api/users/me", fetcher);
-  const doctor = me?.user?.preferredDoctorId;
 
   if (error && !data) return <LoadError message={error.message} />;
   // Data from another role (an old cache entry) is not ours: wait for the fresh fetch.
@@ -283,22 +283,7 @@ function PatientOverview() {
           />
         </div>
 
-        <DataCard title="My doctor" description="Who you see first when you book">
-          {doctor ? (
-            <div className="space-y-1 text-sm">
-              <p className="font-heading text-lg">{doctor.name}</p>
-              {doctor.email && <p className="text-muted-foreground">{doctor.email}</p>}
-              {doctor.phone && <p className="text-muted-foreground">{doctor.phone}</p>}
-            </div>
-          ) : (
-            <div className="flex flex-1 flex-col items-start justify-between gap-4 text-sm text-muted-foreground">
-              <p>You have not chosen a doctor. The chat and booking will then offer every doctor at your clinic.</p>
-              <Button variant="outline" asChild>
-                <Link href="/dashboard/settings">Choose a doctor</Link>
-              </Button>
-            </div>
-          )}
-        </DataCard>
+        <MyDoctorCard />
       </div>
 
       <Timeline
@@ -313,6 +298,39 @@ function PatientOverview() {
         }))}
       />
     </div>
+  );
+}
+
+/** The patient's doctor, a request still waiting, or what having no doctor means. */
+function MyDoctorCard() {
+  const { data } = useSWR<DoctorStatus>(DOCTOR_STATUS_URL, fetcher);
+  return (
+    <DataCard title="My doctor" description="Your doctor sees your full record and takes your bookings">
+      {!data ? (
+        <Skeleton className="h-24 w-full" />
+      ) : (
+        <div className="flex flex-1 flex-col items-start justify-between gap-4 text-sm">
+          {data.doctor ? (
+            <div className="space-y-1">
+              <p className="font-heading text-lg">{doctorTitle(data.doctor.name)}</p>
+              {data.doctor.hours && <p className="text-muted-foreground">Works {data.doctor.hours}</p>}
+              {data.doctor.email && <p className="text-muted-foreground">{data.doctor.email}</p>}
+              {data.doctor.phone && <p className="text-muted-foreground">{data.doctor.phone}</p>}
+            </div>
+          ) : (
+            <PrivacyNote clinicName={data.clinicName} />
+          )}
+          {data.pending && (
+            <p className="text-muted-foreground">
+              Waiting for {doctorTitle(data.pending.doctorName)} to accept you. Booking is paused until they answer.
+            </p>
+          )}
+          <Button variant="outline" asChild>
+            <Link href="/dashboard/settings">{data.doctor ? "Change doctor" : "Choose a doctor"}</Link>
+          </Button>
+        </div>
+      )}
+    </DataCard>
   );
 }
 

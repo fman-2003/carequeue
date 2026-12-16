@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LANGUAGES, NG_PHONE } from "@/lib/constants";
+import { toE164 } from "@/lib/utils/phone";
 
 /**
  * bcrypt silently ignores everything past 72 bytes, so a 200-character
@@ -52,6 +53,9 @@ export const signupSchema = z
       .string()
       .trim()
       .regex(NG_PHONE, "Invalid phone number (Use nigerian format)")
+      // Saved in one form, "+234...", so WhatsApp can reach it and one
+      // number cannot belong to two accounts written two ways.
+      .transform(toE164)
       .optional(),
     /**
      * `admin` here means "clinic owner registering their own clinic", and

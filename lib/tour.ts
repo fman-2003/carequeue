@@ -66,7 +66,7 @@ export const TOURS = {
       {
         title: "My Patients",
         content:
-          "Patients who have selected you as their preferred doctor appear here. Click any patient to view their full medical profile and visit history.",
+          "Patients who chose you appear under My patients. Patients who chose no doctor appear under No preferred doctor: every doctor at the clinic can see their records. Click a patient to view their health profile and visit history.",
       },
     ],
   },
@@ -80,7 +80,7 @@ export const TOURS = {
       {
         title: "Doctor Card",
         content:
-          "If you have a preferred doctor set, their contact info appears in the top left. Go to Settings to set or change your preferred doctor.",
+          "The \"My doctor\" card shows your doctor with their days and hours, or a request still waiting for an answer. Go to Settings to choose or change your doctor. With no doctor, any doctor at your clinic can see your records.",
       },
     ],
     appointments: [
@@ -99,12 +99,12 @@ export const TOURS = {
       {
         title: "The Waitlist 📋",
         content:
-          "When you join the waitlist for a confirmed appointment, you'll be notified via WhatsApp if an earlier slot opens with your doctor.",
+          "When you join the waitlist for a confirmed appointment, we tell you in Notifications and on WhatsApp if an earlier time opens with your doctor.",
       },
       {
         title: "45-Minute Window",
         content:
-          "When you receive an offer, you have 45 minutes to accept or decline via WhatsApp. The countdown appears on your waitlist card.",
+          "When you receive an offer, you have 45 minutes to accept or decline, in Notifications or on WhatsApp. The countdown shows on the offer.",
       },
     ],
     health: [

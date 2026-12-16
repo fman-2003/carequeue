@@ -6,7 +6,8 @@ import type { NextConfig } from "next";
 const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
 
 const nextConfig: NextConfig = {
-  allowedDevOrigins: ["192.168.1.16"],
+  // Dev only: lets an ngrok tunnel load dev assets and hot reload.
+  allowedDevOrigins: ["192.168.1.16", "*.ngrok-free.app", "*.ngrok-free.dev"],
 
   images: {
     remotePatterns: [

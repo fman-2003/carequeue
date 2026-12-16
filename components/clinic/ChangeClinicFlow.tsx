@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { TriangleAlert } from "lucide-react";
 import { Field, PasswordInput } from "@/components/forms/fields";
+import { PrivacyNote } from "@/components/doctor/PrivacyNote";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -175,8 +176,10 @@ export default function ChangeClinicFlow({
             <p className="text-muted-foreground">You have no upcoming visits to cancel.</p>
           )}
           <p className="text-muted-foreground">
-            Your old clinic will no longer see your records. Doctors at your new clinic will see your full history.
+            Your old clinic will no longer see your records. Your doctor choice ends too, along with any request still
+            waiting: you start at the new clinic with no preferred doctor.
           </p>
+          <PrivacyNote clinicName={target?.name} />
         </div>
       )}
 

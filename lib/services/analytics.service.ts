@@ -8,7 +8,7 @@ import Waitlist from "@/lib/models/Waitlist";
 import PredictionModel, { NO_SHOW_MODEL } from "@/lib/models/PredictionModel";
 import { AppError } from "@/lib/security/errors";
 import { visiblePatient } from "@/lib/auth/access";
-import { generateAllSlots, isWorkingDay, type ClinicHours } from "@/lib/utils/generateSlots";
+import { doctorSlots, doctorWorksOn, type ClinicHours, type DoctorSchedule } from "@/lib/utils/schedule";
 import { addDays, lagosToday, slotTimes } from "@/lib/utils/time";
 import { ACTIVE_STATUSES, APPOINTMENT_STATUSES } from "@/lib/constants";
 
@@ -220,13 +220,15 @@ function todayCounts(rows: FacetResult["today"]) {
   };
 }
 
-/** Bookable slots one doctor has over a run of days. */
-function slotsPerDoctor(clinic: ClinicHours, firstDay: string, days: number) {
-  const perDay = generateAllSlots(clinic).length;
+/** Bookable slots one doctor has over a run of days, inside their own days and hours. */
+function slotsPerDoctor(clinic: ClinicHours, firstDay: string, days: number, schedule?: DoctorSchedule | null) {
+  const perDay = doctorSlots(clinic, schedule).length;
   let open = 0;
-  for (let i = 0; i < days; i++) if (isWorkingDay(addDays(firstDay, i), clinic.workingDays)) open++;
+  for (let i = 0; i < days; i++) if (doctorWorksOn(addDays(firstDay, i), clinic, schedule)) open++;
   return perDay * open;
 }
+
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
 async function readThreshold() {
   const model = await PredictionModel.findOne({ name: NO_SHOW_MODEL }).select("threshold").lean<{ threshold?: number }>();
@@ -257,7 +259,10 @@ async function adminAnalytics(viewer: Viewer & { clinicId: string }, p: Period) 
   const [threshold, clinic, doctors] = await Promise.all([
     readThreshold(),
     Clinic.findById(clinicId).select("openingTime closingTime slotDurationMinutes workingDays").lean<ClinicHours>(),
-    User.find({ role: "doctor", clinicId }).select("name").sort({ name: 1 }).lean<{ _id: unknown; name: string }[]>(),
+    User.find({ role: "doctor", clinicId })
+      .select("name schedule")
+      .sort({ name: 1 })
+      .lean<{ _id: unknown; name: string; schedule?: DoctorSchedule | null }[]>(),
   ]);
   if (!clinic) throw new AppError("Clinic not found", 404);
 
@@ -272,28 +277,28 @@ async function adminAnalytics(viewer: Viewer & { clinicId: string }, p: Period) 
 
   const current = summarize(facet.byStatus, true);
   const previous = summarize(facet.byStatus, false);
-  const capacity = slotsPerDoctor(clinic, p.firstDay, p.days);
-  const prevCapacity = slotsPerDoctor(clinic, p.prevFirstDay, p.days);
-  // Doctors who joined later make the earlier period look a little less full.
-  const slotUse = (booked: number, perDoctor: number) => rate(booked, perDoctor * doctors.length);
+  // Each doctor's own hours. Today's hours are used for the earlier period
+  // too, and doctors who joined later make it look a little less full.
+  const capacityOf = (firstDay: string) => doctors.map((d) => slotsPerDoctor(clinic, firstDay, p.days, d.schedule));
+  const capacities = capacityOf(p.firstDay);
 
   return {
     role: "admin" as const,
     range: { days: p.days, from: p.firstDay, to: p.lastDay },
     kpis: compare(
-      { ...current, slotUse: slotUse(current.bookings, capacity) },
-      { ...previous, slotUse: slotUse(previous.bookings, prevCapacity) },
+      { ...current, slotUse: rate(current.bookings, sum(capacities)) },
+      { ...previous, slotUse: rate(previous.bookings, sum(capacityOf(p.prevFirstDay))) },
     ),
     trend: dailyTrend(facet.trend, p),
     statusSplit: statusSplit(facet.byStatus),
-    doctors: doctors.map((doctor) => {
+    doctors: doctors.map((doctor, i) => {
       const row = facet.doctors?.find((d) => String(d._id) === String(doctor._id));
       return {
         doctorId: String(doctor._id),
         name: doctor.name,
         bookings: row?.booked ?? 0,
         noShowRate: rate(row?.noShow ?? 0, (row?.noShow ?? 0) + (row?.completed ?? 0)),
-        slotUse: rate(row?.booked ?? 0, capacity),
+        slotUse: rate(row?.booked ?? 0, capacities[i]),
       };
     }),
     peakHours: {
@@ -311,9 +316,10 @@ async function adminAnalytics(viewer: Viewer & { clinicId: string }, p: Period) 
 
 async function doctorAnalytics(viewer: Viewer & { clinicId: string }, p: Period) {
   const scope = { doctorId: oid(viewer.userId), clinicId: oid(viewer.clinicId) };
-  const [threshold, clinic] = await Promise.all([
+  const [threshold, clinic, me] = await Promise.all([
     readThreshold(),
     Clinic.findById(scope.clinicId).select("openingTime closingTime slotDurationMinutes workingDays").lean<ClinicHours>(),
+    User.findById(viewer.userId).select("schedule").lean<{ schedule?: DoctorSchedule | null }>(),
   ]);
 
   const [facet, highRisk, schedule] = await Promise.all([
@@ -329,8 +335,8 @@ async function doctorAnalytics(viewer: Viewer & { clinicId: string }, p: Period)
 
   const current = summarize(facet.byStatus, true);
   const previous = summarize(facet.byStatus, false);
-  const capacity = clinic ? slotsPerDoctor(clinic, p.firstDay, p.days) : 0;
-  const prevCapacity = clinic ? slotsPerDoctor(clinic, p.prevFirstDay, p.days) : 0;
+  const capacity = clinic ? slotsPerDoctor(clinic, p.firstDay, p.days, me?.schedule) : 0;
+  const prevCapacity = clinic ? slotsPerDoctor(clinic, p.prevFirstDay, p.days, me?.schedule) : 0;
 
   return {
     role: "doctor" as const,

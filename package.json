@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "tunnel": "ngrok http --url=anchovy-vista-diligent.ngrok-free.dev 3000",
     "seed": "node --env-file=.env.local --import tsx lib/db/seed.ts",
     "build": "next build",
     "start": "next start",
@@ -13,6 +14,8 @@
     "test:e2e": "playwright test",
     "voice:score": "node --env-file=.env.local scripts/score-voice-clips.mjs",
     "db:indexes": "node --env-file=.env.local --import tsx lib/db/sync-indexes.ts",
+    "db:phones": "node --env-file=.env.local --import tsx scripts/normalize-phones.ts",
+    "whatsapp:templates": "node --env-file=.env.local --import tsx scripts/whatsapp-templates.ts",
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "eval:yoruba": "node --env-file=.env.local --import tsx scripts/yoruba-eval.ts",
     "check:chat": "node --env-file=.env.local --import tsx scripts/chat-check.ts"

@@ -39,3 +39,6 @@ export async function connectDB() {
   cached.conn = await cached.promise;
   return cached.conn;
 }
+
+/** A document id as the services pass it around: an ObjectId, or its 24-character string. */
+export type Id = string | mongoose.Types.ObjectId;

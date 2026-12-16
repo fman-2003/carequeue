@@ -59,6 +59,8 @@ const WaitlistSchema = new Schema<IWaitlist>(
 // Queue order is first come, first served: oldest createdAt first.
 WaitlistSchema.index({ doctorId: 1, status: 1, createdAt: 1 });
 WaitlistSchema.index({ appointmentId: 1, status: 1 });
+// Finding offers whose 45 minutes are up (the sweep runs about once a minute).
+WaitlistSchema.index({ status: 1, expiresAt: 1 });
 
 export default mongoose.models.Waitlist ||
   mongoose.model<IWaitlist>("Waitlist", WaitlistSchema);
