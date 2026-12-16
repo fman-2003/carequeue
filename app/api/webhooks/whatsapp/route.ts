@@ -52,7 +52,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 403 });
   }
 
-  if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+  // Meta always sends Content-Length. Without it (chunked), the whole body
+  // would be read into memory before any check, so it is refused.
+  const length = Number(req.headers.get("content-length") ?? NaN);
+  if (!Number.isFinite(length)) {
+    return NextResponse.json({ error: "Length required" }, { status: 411 });
+  }
+  if (length > MAX_BODY_BYTES) {
     return NextResponse.json({ error: "Too large" }, { status: 413 });
   }
   // The exact bytes Meta signed: parsing first and signing the re-written JSON would not match.

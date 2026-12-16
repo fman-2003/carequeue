@@ -139,10 +139,11 @@ describe("parseWebhook", () => {
     expect(events).toEqual([]);
   });
 
-  it("bounds the number of events and the length of each value", () => {
+  it("keeps every event in a batch and bounds the length of each value", () => {
+    // No event cap: Meta does not resend a call answered 200, so a dropped event is lost.
     const many = Array.from({ length: 80 }, (_, i) => ({ id: `wamid.${i}`, from, type: "text", text: { body: "x".repeat(2_000) } }));
     const events = parseWebhook(body({ messages: many }), PHONE_ID);
-    expect(events).toHaveLength(50);
+    expect(events).toHaveLength(80);
     expect(events[0]).toMatchObject({ kind: "text" });
     expect((events[0] as { text: string }).text).toHaveLength(500);
   });

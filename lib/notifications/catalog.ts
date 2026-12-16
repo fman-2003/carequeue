@@ -1,3 +1,5 @@
+import { oneLine } from "@/lib/utils/text";
+
 /**
  * Every notification CareQueue sends, in one place. The same title and
  * text fill the item on the Notifications page and the WhatsApp message,
@@ -171,10 +173,15 @@ export function blanks(text: string): string[] {
 }
 
 /** Fills the blanks. A missing value becomes "-", so no blank is ever left empty. */
+/** Longest value put into a blank. A text has at most a few blanks, so it stays well under 1024. */
+const VALUE_MAX = 120;
+
 export function fill(text: string, values: Record<string, string>): string {
   return text.replace(
     /\{([a-z_]+)\}/g,
-    (_, key: string) => values[key]?.trim() || "-",
+    // Each value is one line and capped, so a long name can never push the
+    // body past the 1024-character limit (app item and WhatsApp alike).
+    (_, key: string) => oneLine(values[key] ?? "", VALUE_MAX) || "-",
   );
 }
 

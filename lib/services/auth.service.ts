@@ -7,6 +7,7 @@ import InviteCode from "@/lib/models/InviteCode";
 import { signToken } from "@/lib/auth/jwt";
 import { AppError } from "@/lib/security/errors";
 import { SignupInput, LoginInput } from "@/lib/validations/auth.schema";
+import { phoneVariants } from "@/lib/utils/phone";
 
 /**
  * A pre-computed hash used to burn the same CPU time as a real password
@@ -16,8 +17,24 @@ import { SignupInput, LoginInput } from "@/lib/validations/auth.schema";
  */
 const DUMMY_HASH = bcrypt.hashSync("carequeue-timing-equaliser", 12);
 
+/**
+ * True when another account already has this number in any saved form
+ * ("080...", "+234..."). The unique index only compares exact strings,
+ * so it misses rows saved before phones were normalized.
+ */
+export async function isPhoneTaken(phone: string, exceptUserId?: string) {
+  await connectDB();
+  const filter: Record<string, unknown> = { phone: { $in: phoneVariants(phone) } };
+  if (exceptUserId) filter._id = { $ne: exceptUserId };
+  return Boolean(await User.exists(filter));
+}
+
 export async function signupUser(data: SignupInput) {
   await connectDB();
+  // Checked before an invite code is claimed, so a refusal uses nothing up.
+  if (data.phone && (await isPhoneTaken(data.phone))) {
+    throw new AppError("Email or phone number already in use", 409);
+  }
 
   // The id is made first so the invite code can be claimed for this exact
   // account before the account exists.

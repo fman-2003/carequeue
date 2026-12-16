@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   connectDB: vi.fn(),
-  user: { findOne: vi.fn(), create: vi.fn() },
+  user: { findOne: vi.fn(), create: vi.fn(), exists: vi.fn() },
   clinic: { findOne: vi.fn(), findByIdAndUpdate: vi.fn(), exists: vi.fn() },
   inviteCode: { findOneAndUpdate: vi.fn(), updateOne: vi.fn() },
   signToken: vi.fn(),
@@ -50,6 +50,22 @@ describe("auth service", () => {
       // Fields are listed explicitly rather than spread, so nothing in the
       // request body can reach the model.
       expect(mocks.user.create).toHaveBeenCalledWith(expect.objectContaining({ clinicId: null, role: "patient" }));
+    });
+  });
+
+  describe("phone already on another account", () => {
+    it("refuses a number saved in the old 080 form, before using an invite code", async () => {
+      mocks.user.exists.mockResolvedValue({ _id: "other" });
+
+      await expect(signupUser({ ...doctorInput, phone: "+2348031234567" })).rejects.toThrow(
+        "Email or phone number already in use",
+      );
+      // Both saved forms are looked up, not just the exact string.
+      expect(mocks.user.exists).toHaveBeenCalledWith({
+        phone: { $in: expect.arrayContaining(["+2348031234567", "08031234567"]) },
+      });
+      expect(mocks.inviteCode.findOneAndUpdate).not.toHaveBeenCalled();
+      expect(mocks.user.create).not.toHaveBeenCalled();
     });
   });
 

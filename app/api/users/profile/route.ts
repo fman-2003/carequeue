@@ -11,6 +11,7 @@ import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { handleServiceError, readJson } from "@/lib/security/errors";
 import { LANGUAGES, NG_PHONE } from "@/lib/constants";
 import { toE164 } from "@/lib/utils/phone";
+import { isPhoneTaken } from "@/lib/services/auth.service";
 
 const updateProfileSchema = z
   .object({
@@ -126,6 +127,10 @@ export async function PATCH(req: NextRequest) {
     if (parsed.data.email) update.email = parsed.data.email;
     if (parsed.data.phone) update.phone = parsed.data.phone;
     if (parsed.data.preferredLanguage) update.preferredLanguage = parsed.data.preferredLanguage;
+
+    if (update.phone && (await isPhoneTaken(update.phone, payload.userId))) {
+      return NextResponse.json({ error: "That email or phone number is already in use" }, { status: 409 });
+    }
 
     const user = await User.findByIdAndUpdate(
       payload.userId,

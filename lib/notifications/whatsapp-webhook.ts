@@ -7,8 +7,6 @@ import { safeCompare } from "@/lib/security/secrets";
  * into a short list of events for webhook.service.ts.
  */
 
-/** At most this many events are taken from one call (Meta batches up to about 1,000). */
-const MAX_EVENTS = 50;
 
 /**
  * Meta signs every call: the X-Hub-Signature-256 header is "sha256=" and
@@ -153,7 +151,9 @@ export function parseWebhook(
       }
     }
   }
-  return events.slice(0, MAX_EVENTS);
+  // No cap: the route already limits the body to 256 KB, and Meta does not
+  // resend a call we answered 200, so a dropped event would be lost.
+  return events;
 }
 
 /** A button payload we made: "<notification id>:<ACTION>" or, for a reason row, "<id>:<ACTION>:<reason>". */
