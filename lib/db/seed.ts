@@ -233,7 +233,8 @@ async function seed() {
   await connectDB();
 
   console.log("Clearing every collection...");
-  for (const model of ALL_MODELS) await model.deleteMany({});
+  // The driver's own deleteMany: the models' types differ too much for one call.
+  for (const model of ALL_MODELS) await model.collection.deleteMany({});
   await syncAllIndexes();
 
   const now = Date.now();

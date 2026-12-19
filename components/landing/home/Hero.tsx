@@ -1,8 +1,9 @@
 import Image from "next/image";
 import consult from "@/public/doctor-talking-to-patient.jpg";
 import { Enter } from "@/components/landing/Reveal";
-import { CtaLink, Eyebrow } from "@/components/landing/parts";
-import { HERO, PRIMARY_CTA } from "@/components/landing/content";
+import { Eyebrow } from "@/components/landing/parts";
+import { RoleCta } from "@/components/landing/RoleCta";
+import { HERO } from "@/components/landing/content";
 
 /**
  * The first screen: a dark olive card with an inner frame line. Words on
@@ -38,7 +39,7 @@ export function Hero() {
             <p className="mt-6 max-w-[34rem] text-[17px] leading-relaxed text-white/85 sm:text-lg">{HERO.body}</p>
           </Enter>
           <Enter delay={0.4} className="mt-9">
-            <CtaLink href={PRIMARY_CTA.href}>{PRIMARY_CTA.label}</CtaLink>
+            <RoleCta />
           </Enter>
         </div>
 

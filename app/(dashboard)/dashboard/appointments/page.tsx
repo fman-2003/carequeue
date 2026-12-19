@@ -23,6 +23,7 @@ import { formatNumber, formatPercent } from "@/components/dashboard/format";
 import { TOURS } from "@/lib/tour";
 import { useAppointments, useListParams, type AppointmentRow } from "@/lib/hooks/useAppointments";
 import { formatDay, lagosToday } from "@/lib/utils/time";
+import { otherParty } from "@/lib/notifications/notice";
 import type { AppointmentStatus } from "@/lib/constants";
 
 const PAGE_SIZE = 15;
@@ -44,12 +45,12 @@ const STATUS_FILTERS = [
   { id: "no-show", label: "No-show" },
 ];
 
-/** What each change does, said before it happens. */
+/** What each change does, said before it happens. Who is notified is added by ConfirmModal. */
 const STATUS_WARNINGS: Record<string, string> = {
-  cancelled: "The slot opens up, and the first patient on the waitlist is told it is free.",
+  cancelled: "The slot opens up for the next patient on the waitlist.",
   completed: "This closes the visit. It cannot be undone, and you can add notes afterwards.",
-  "no-show": "The patient is marked as missed and told by WhatsApp.",
-  confirmed: "The patient is told by WhatsApp that the visit is confirmed.",
+  "no-show": "The visit is marked as missed.",
+  confirmed: "The visit is confirmed.",
 };
 const DONE_MESSAGES: Record<string, string> = {
   cancelled: "Appointment cancelled",
@@ -392,6 +393,8 @@ function AppointmentsList() {
         <ConfirmModal
           title={`${statusLabel(pendingChange.status)}?`}
           message={STATUS_WARNINGS[pendingChange.status] || "Are you sure?"}
+          // A cancel reaches the other side of the visit; every other change reaches the patient.
+          notify={pendingChange.status === "cancelled" ? otherParty(role) : "patient"}
           confirmText={pendingChange.status === "cancelled" ? "Yes, cancel it" : "Yes, go ahead"}
           cancelText="Not now"
           danger={pendingChange.status === "cancelled"}

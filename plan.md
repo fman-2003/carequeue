@@ -173,13 +173,11 @@ Prices: Haiku 5.5 costs $0.10 per million input tokens and $0.50 per million out
 - **Quality test before launch:** 30 scripted Yoruba prompts run on Haiku 5.5 and Sonnet 5.5, and you grade them. Yoruba moves to Sonnet only if Haiku is clearly worse. The test costs a few cents.
 - Optional: WhatsApp notification templates in Yoruba (`lib/notifications/templates.ts`).
 
-**5.4 Voice in Yoruba**
+**5.4 Voice in Yoruba (voice notes to text only)**
 - **Speech to text:** English stays on Groq Whisper. Yoruba uses **Spitch** (about $0.00042/s, so a 15-second clip costs about $0.006).
-- **Text to speech:** English stays on browser `speechSynthesis`. Browsers have no Yoruba voice, so Yoruba uses a new server route `/api/voice/speak` → Spitch TTS (about $0.0014/s), with Spitch tone-marking first.
-  - Audio plays only when the speaker toggle is on, and is cached per message so a replay doesn't pay twice.
+- **Cancelled (2026-12-18): text to speech / live voice chat.** The assistant does not read replies aloud in any language. The `/api/voice/speak` route, Spitch TTS, the speaker button and the browser `speechSynthesis` code were removed. Replies are text only.
 - Extend `scripts/score-voice-clips.mjs` and `tests/fixtures/voice/` with Yoruba clips.
 - New env var `SPITCH_API_KEY` (use the add-env-var skill). Check Spitch's current pricing at docs.spitch.app first, because their pricing page has no date.
-- Not used: Meta's free MMS Yoruba voice, because its licence is non-commercial.
 
 ## Phase 6: Design system (taste skill)
 
@@ -220,7 +218,7 @@ Prices: Haiku 5.5 costs $0.10 per million input tokens and $0.50 per million out
    - Profile.
 4. Every `alert()` becomes a toast. "Loading..." text becomes skeletons. Empty states get one clear action.
 5. Page changes get a short motion transition through `app/(dashboard)/template.tsx` (about 200ms, fade and small slide).
-6. The chat panel is rebuilt as a Sheet: streaming text, slot cards, language toggle, mic, speaker.
+6. The chat panel is rebuilt as a Sheet: streaming text, slot cards, language toggle, mic.
 
 ## Phase 8: Landing page
 
@@ -232,7 +230,7 @@ Prices: Haiku 5.5 costs $0.10 per million input tokens and $0.50 per million out
    - Hero: book ahead and skip the day-long queue, with the **real booking UI as live HTML** in an app frame;
    - How it works;
    - Your records follow you (the cross-clinic timeline);
-   - Speaks Yoruba (voice chat);
+   - Chats in Yoruba (text replies, voice notes in);
    - For clinics (analytics in a frame);
    - For doctors;
    - Closing call to action and footer.
@@ -266,7 +264,7 @@ Prices: Haiku 5.5 costs $0.10 per million input tokens and $0.50 per million out
 - **Prompt caching (Claude):** Claude keeps the repeated start of a prompt. Reading it again costs about 10% of the normal price.
 - **Streaming:** the server sends the reply in small pieces while it is being written, so text appears live.
 - **`layoutId` (motion):** animates one element moving between places, such as the active nav pill.
-- **Spitch:** a Nigerian speech API (Yoruba, Igbo, Hausa) for speech to text, text to speech and tone marks.
+- **Spitch:** a Nigerian speech API (Yoruba, Igbo, Hausa). Used only for speech to text (Yoruba voice notes).
 - **SRI:** build-time file hashes that let static pages be cached while keeping a strict CSP.
 
 ## Tasks worth saving as skills (AGENTS.md rule 8)
@@ -284,7 +282,7 @@ Prices: Haiku 5.5 costs $0.10 per million input tokens and $0.50 per million out
 3. **Double booking:** two parallel POSTs for one slot give one 201 and one "slot just taken".
 4. **Clinic once:** a doctor or admin trying to change clinic gets 403. Two parallel admin clinic creations give one success.
 5. **Transfer rules:** a 3rd change in 12 months is refused, as is a change within 30 days, or one with no reason, no consent, a wrong password, or an appointment within 24h. After a transfer, the old clinic sees "Transferred patient" and gets 404 on records. The new clinic's doctor sees the full history from both clinics.
-6. **Chat:** a reply streams. The second message in a chat shows `cache_read_input_tokens > 0` in the usage log. `[[S14]]` becomes a booking card. A Yoruba prompt gets a Yoruba reply. Yoruba voice records and plays.
+6. **Chat:** a reply streams. The second message in a chat shows `cache_read_input_tokens > 0` in the usage log. `[[S14]]` becomes a booking card. A Yoruba prompt gets a Yoruba reply. A Yoruba voice note becomes text in the box.
 7. **UI:** the taste gate ends with `GATE: PASS` on the landing page. Checked at 1440 / 1024 / 768 / 390 widths with reduced motion on.
 8. Lint, build, unit and e2e tests all pass.
 

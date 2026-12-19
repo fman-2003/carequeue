@@ -43,8 +43,11 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  // data-scroll-behavior: globals.css scrolls smoothly; this tells Next to
+  // jump instantly on a change of page and keep smooth scrolling for links
+  // to a place on the same page.
   return (
-    <html lang="en" className={cn("font-sans", display.variable, sans.variable, mono.variable)}>
+    <html lang="en" data-scroll-behavior="smooth" className={cn("font-sans", display.variable, sans.variable, mono.variable)}>
       <body>
         <Providers>{children}</Providers>
       </body>

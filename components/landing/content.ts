@@ -3,7 +3,16 @@
  * layout code.
  */
 
-export const PRIMARY_CTA = { label: "Book an appointment", href: "/signup" };
+/**
+ * The main button's words, one line per kind of user. They take turns on
+ * every main button (RoleCta), and each opens sign-up with that role chosen.
+ * Keep them close in length: the button is as wide as the longest.
+ */
+export const ROLE_CTAS = [
+  { role: "patient", label: "Book an appointment", href: "/signup?role=patient" },
+  { role: "doctor", label: "Join as a doctor", href: "/signup?role=doctor" },
+  { role: "admin", label: "Register your clinic", href: "/signup?role=admin" },
+] as const;
 
 export const NAV_LINKS = [
   { label: "How it works", href: "/#how-it-works" },
@@ -16,7 +25,7 @@ export const HERO = {
   eyebrow: "Clinic booking for Nigeria",
   title: ["Book ahead.", "Skip the queue."],
   body: "Pick a doctor and a time from your phone, in English or Yorùbá. CareQueue reminds you on WhatsApp, and your records follow you to any clinic on CareQueue.",
-  chips: ["Skip the queue", "Records that follow you", "Speaks Yorùbá"],
+  chips: ["Skip the queue", "Records that follow you", "Chats in Yorùbá"],
 };
 
 export const WHY = {

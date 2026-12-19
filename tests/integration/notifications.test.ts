@@ -3,7 +3,7 @@ import Appointment from "@/lib/models/Appointment";
 import Notification, { type INotification } from "@/lib/models/Notification";
 import { cancelAsPatient, createAppointment } from "@/lib/services/appointment.service";
 import { respondToNotification } from "@/lib/services/notification-actions";
-import { listNotifications, markUpdatesRead, notificationCounts } from "@/lib/services/notification.service";
+import { listNotifications, markUpdatesRead, notificationCounts, recordWhatsAppStatus } from "@/lib/services/notification.service";
 import { itemFor, seedTwoClinics, statusOf, workingDay } from "./fixtures";
 
 /*
@@ -125,6 +125,24 @@ describe("notifications", () => {
     const late = respondToNotification(doctor(), requestId, "CONFIRM", { via: "app" });
     await expect(late).rejects.toMatchObject({ status: 410 });
     expect((await reload(requestId)).outcome!.action).toBe("EXPIRE");
+  });
+
+  it("moves a WhatsApp delivery status forward only, and ignores unknown ones", async () => {
+    const { requestId } = await booking(3, 9, "11:00 - 11:30");
+    // No status yet: the old `in` check let "constructor" be saved here.
+    await Notification.updateOne({ _id: requestId }, { $set: { whatsapp: { messageId: "wamid.test", status: null, error: null } } });
+    const status = async () => (await reload(requestId)).whatsapp?.status;
+
+    // Names every object inherits must not count as statuses.
+    await recordWhatsAppStatus("wamid.test", "constructor");
+    await recordWhatsAppStatus("wamid.test", "toString");
+    expect(await status()).toBeNull();
+
+    await recordWhatsAppStatus("wamid.test", "read");
+    expect(await status()).toBe("read");
+    // A late "delivered" never moves it back.
+    await recordWhatsAppStatus("wamid.test", "delivered");
+    expect(await status()).toBe("read");
   });
 
   it("counts unread updates until the Updates tab is opened", async () => {

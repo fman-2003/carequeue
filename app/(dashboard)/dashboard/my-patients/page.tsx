@@ -8,6 +8,7 @@ import ClinicGuard from "@/components/ClinicGuard";
 import SearchInput from "@/components/ui/SearchInput";
 import PageTour from "@/components/ui/PageTour";
 import DocumentsSection from "@/components/ehr/DocumentsSection";
+import { MedicinesEditor } from "@/components/ehr/MedicinesEditor";
 import { ProfileSummary } from "@/components/ehr/ProfileSummary";
 import { VisitTimeline } from "@/components/ehr/VisitTimeline";
 import type { MedicalProfile, VisitRecord } from "@/components/ehr/types";
@@ -22,8 +23,9 @@ import { fetcher } from "@/lib/hooks/fetcher";
 /*
  * A doctor's patients in two lists: those who chose this doctor, and those
  * who chose no doctor (every doctor at the clinic may help them). Each
- * patient's chart opens in a side sheet: health profile, every visit from
- * every clinic, documents. Opening a chart is logged for the patient to see.
+ * patient's chart opens in a side sheet: health profile (the doctor can add
+ * and remove current medicines), every visit from every clinic, documents.
+ * Opening a chart is logged for the patient to see.
  */
 
 type Patient = { _id: string; name: string; email?: string; phone?: string };
@@ -154,7 +156,23 @@ function PatientChart({ patient, clinicId }: { patient: Patient; clinicId: strin
           ) : !profile.data ? (
             <ChartSkeleton />
           ) : (
-            <ProfileSummary profile={profile.data.profile} />
+            <ProfileSummary
+              profile={profile.data.profile}
+              medicines={
+                <MedicinesEditor
+                  patientId={patient._id}
+                  medicines={profile.data.profile?.currentMedications ?? []}
+                  // The server sent the new list: show it without asking again.
+                  onSaved={(currentMedications) =>
+                    profile.mutate(
+                      (d) => d && { ...d, profile: { ...d.profile, currentMedications } },
+                      { revalidate: false },
+                    )
+                  }
+                  onStale={() => profile.mutate()}
+                />
+              }
+            />
           )}
         </TabsContent>
 

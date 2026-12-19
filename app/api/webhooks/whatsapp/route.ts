@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { enforceRateLimit } from "@/lib/security/rateLimit";
 import { safeCompare } from "@/lib/security/secrets";
-import { parseWebhook, verifyMetaSignature } from "@/lib/notifications/whatsapp-webhook";
+import {
+  parseWebhook,
+  verifyMetaSignature,
+} from "@/lib/notifications/whatsapp-webhook";
 import { webhookSettings } from "@/lib/notifications/whatsapp";
 import { handleWhatsAppEvents } from "@/lib/services/webhook.service";
 import { sweepSoon } from "@/lib/services/sweep.service";
@@ -34,7 +37,10 @@ export function GET(req: NextRequest) {
   ) {
     return new NextResponse(challenge, {
       status: 200,
-      headers: { "Content-Type": "text/plain", "X-Content-Type-Options": "nosniff" },
+      headers: {
+        "Content-Type": "text/plain",
+        "X-Content-Type-Options": "nosniff",
+      },
     });
   }
   return new NextResponse("Forbidden", { status: 403 });
@@ -42,13 +48,18 @@ export function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   // Bounds the work an unsigned caller can cause before the signature is checked.
-  const limited = enforceRateLimit(req, "whatsapp-webhook", { limit: 600, windowMs: 60_000 });
+  const limited = enforceRateLimit(req, "whatsapp-webhook", {
+    limit: 600,
+    windowMs: 60_000,
+  });
   if (limited) return limited;
 
   // No secret, no way to tell Meta from anyone else: refuse in every environment.
   const { appSecret: secret, phoneNumberId } = webhookSettings();
   if (!secret) {
-    console.error("[webhooks/whatsapp] WHATSAPP_APP_SECRET is not set, so calls cannot be checked");
+    console.error(
+      "[webhooks/whatsapp] WHATSAPP_APP_SECRET is not set, so calls cannot be checked",
+    );
     return NextResponse.json({ error: "Invalid signature" }, { status: 403 });
   }
 
@@ -63,9 +74,12 @@ export async function POST(req: NextRequest) {
   }
   // The exact bytes Meta signed: parsing first and signing the re-written JSON would not match.
   const raw = Buffer.from(await req.arrayBuffer());
-  if (raw.length > MAX_BODY_BYTES) return NextResponse.json({ error: "Too large" }, { status: 413 });
+  if (raw.length > MAX_BODY_BYTES)
+    return NextResponse.json({ error: "Too large" }, { status: 413 });
 
-  if (!verifyMetaSignature(raw, req.headers.get("x-hub-signature-256"), secret)) {
+  if (
+    !verifyMetaSignature(raw, req.headers.get("x-hub-signature-256"), secret)
+  ) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 403 });
   }
 
@@ -79,7 +93,8 @@ export async function POST(req: NextRequest) {
   const events = parseWebhook(body, phoneNumberId);
   // Answer at once and work after: Meta retries a slow or failed call for
   // days. Repeats are skipped by message id (webhook.service).
-  if (events.length) runInBackground("whatsapp-webhook", () => handleWhatsAppEvents(events));
+  if (events.length)
+    runInBackground("whatsapp-webhook", () => handleWhatsAppEvents(events));
   sweepSoon();
   return NextResponse.json({ ok: true });
 }

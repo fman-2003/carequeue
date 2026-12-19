@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { toast } from "sonner";
 import ConfirmModal from "@/components/ConfirmModal";
+import { useSession } from "@/components/layout/SessionProvider";
 import { DataCard, EmptyNote } from "@/components/dashboard/DataCard";
 import { DeclineReasonDialog } from "@/components/notifications/DeclineReasonDialog";
 import { NotificationItem } from "@/components/notifications/NotificationItem";
@@ -14,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api, ApiError } from "@/lib/hooks/fetcher";
 import type { NotificationKind } from "@/lib/notifications/catalog";
+import { otherParty } from "@/lib/notifications/notice";
 import type { DoctorDeclineReason } from "@/lib/constants";
 
 /*
@@ -31,9 +33,14 @@ type Question = { item: NotificationItemData; action: string; kind: "confirm" | 
 const loadPage = (url: string) =>
   api<NotificationPage>(url).then((page): Loaded => ({ ...page, clockOffset: new Date(page.serverNow).getTime() - Date.now() }));
 
-/** Answers that deserve a second look before they are sent. */
-const CONFIRM_TEXT: Record<string, { title: string; message: string; confirmText: string }> = {
-  CANCEL: { title: "Cancel this visit?", message: "The time goes back to the clinic and cannot be undone.", confirmText: "Cancel visit" },
+/** Answers that deserve a second look before they are sent. `notifies`: the other side of the visit hears about it. */
+const CONFIRM_TEXT: Record<string, { title: string; message: string; confirmText: string; notifies?: boolean }> = {
+  CANCEL: {
+    title: "Cancel this visit?",
+    message: "The time goes back to the clinic and cannot be undone.",
+    confirmText: "Cancel visit",
+    notifies: true,
+  },
   DECLINE: {
     title: "Decline the earlier time?",
     message: "You keep your current visit and leave the waitlist for it.",
@@ -42,6 +49,7 @@ const CONFIRM_TEXT: Record<string, { title: string; message: string; confirmText
 };
 
 export default function NotificationsPage() {
+  const { role } = useSession();
   const [tab, setTab] = useState<NotificationKind>("action");
   const [page, setPage] = useState(1);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -165,6 +173,7 @@ export default function NotificationsPage() {
         <ConfirmModal
           title={confirm.title}
           message={confirm.message}
+          notify={confirm.notifies ? otherParty(role) : undefined}
           confirmText={confirm.confirmText}
           cancelText="Back"
           danger

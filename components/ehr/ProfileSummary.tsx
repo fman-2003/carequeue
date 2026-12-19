@@ -4,6 +4,8 @@ import type { MedicalProfile } from "./types";
 /*
  * A patient's health profile, read-only. Used in the doctor's patient chart.
  * Allergies come first and in red: the one thing a doctor must not miss.
+ * `medicines` replaces the read-only medicine list (the chart passes its
+ * editor), and shows even before the patient has filled in a profile.
  */
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -27,8 +29,34 @@ function Chips({ items, className }: { items: string[]; className: string }) {
   );
 }
 
-export function ProfileSummary({ profile }: { profile: MedicalProfile | null }) {
-  if (!profile) return <p className="text-sm text-muted-foreground">This patient has not filled in their health profile yet.</p>;
+export function ProfileSummary({ profile, medicines }: { profile: MedicalProfile | null; medicines?: React.ReactNode }) {
+  const medicineSection = medicines ? (
+    <Section title="Current medicines">{medicines}</Section>
+  ) : (
+    !!profile?.currentMedications?.length && (
+      <Section title="Current medicines">
+        <ul className="divide-y divide-border rounded-lg border border-border">
+          {profile.currentMedications.map((m) => (
+            <li key={m._id} className="flex flex-wrap justify-between gap-2 px-3 py-2">
+              <span className="font-medium">{m.name}</span>
+              <span className="text-muted-foreground">
+                {m.dosage} · {m.frequency}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Section>
+    )
+  );
+
+  if (!profile) {
+    return (
+      <div className="space-y-5 text-sm">
+        <p className="text-muted-foreground">This patient has not filled in their health profile yet.</p>
+        {medicineSection}
+      </div>
+    );
+  }
 
   const facts = [
     ["Blood group", profile.bloodGroup],
@@ -64,20 +92,7 @@ export function ProfileSummary({ profile }: { profile: MedicalProfile | null }) 
         </Section>
       )}
 
-      {!!profile.currentMedications?.length && (
-        <Section title="Current medicines">
-          <ul className="divide-y divide-border rounded-lg border border-border">
-            {profile.currentMedications.map((m) => (
-              <li key={m.name} className="flex flex-wrap justify-between gap-2 px-3 py-2">
-                <span className="font-medium">{m.name}</span>
-                <span className="text-muted-foreground">
-                  {m.dosage} · {m.frequency}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
+      {medicineSection}
 
       {!!profile.pastSurgeries?.length && (
         <Section title="Past surgeries">

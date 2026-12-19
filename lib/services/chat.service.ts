@@ -229,17 +229,3 @@ export async function clearChat(viewer: Viewer) {
   await connectDB();
   await ChatSession.updateOne({ userId: viewer.userId, day: lagosToday() }, { $set: { messages: [] } });
 }
-
-/**
- * The latest reply in today's chat. It is the only text /api/voice/speak
- * reads aloud, so that route cannot be used to voice any text a caller sends.
- */
-export async function lastChatReply(viewer: Viewer): Promise<string> {
-  await connectDB();
-  const session = await ChatSession.findOne({ userId: viewer.userId, day: lagosToday() })
-    .select({ messages: { $slice: -1 } })
-    .lean();
-  const last = session?.messages[0];
-  if (last?.role !== "assistant") throw new AppError("There is no reply to read yet.", 404);
-  return last.content;
-}

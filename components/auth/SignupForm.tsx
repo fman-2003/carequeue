@@ -23,8 +23,11 @@ type Role = (typeof ROLES)[number]["value"];
 /** Same pattern as the server (lib/validations/auth.schema.ts). */
 const INVITE_CODE = /^[A-Za-z0-9-]+$/;
 
-export function SignupForm() {
-  const [form, setForm] = useState({ role: "patient" as Role, name: "", email: "", phone: "", inviteCode: "", password: "", confirm: "" });
+/** A role from the URL, if it is one of ours. Anything else means patient. */
+const toRole = (value?: string): Role => ROLES.find((r) => r.value === value)?.value ?? "patient";
+
+export function SignupForm({ initialRole }: { initialRole?: string }) {
+  const [form, setForm] = useState({ role: toRole(initialRole), name: "", email: "", phone: "", inviteCode: "", password: "", confirm: "" });
   const [tried, setTried] = useState(false);
   const { post, error, loading } = useAuthPost("/api/auth/signup");
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));

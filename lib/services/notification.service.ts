@@ -99,7 +99,9 @@ export async function notifyUser(
  * and the winner's real answer must still show.
  */
 const closable = (outcome: CloseOutcome) =>
-  outcome.action === "UNAVAILABLE" ? { state: "open" } : { $or: [{ state: "open" }, { "outcome.action": "UNAVAILABLE" }] };
+  outcome.action === "UNAVAILABLE"
+    ? { state: "open" as const }
+    : { $or: [{ state: "open" as const }, { "outcome.action": "UNAVAILABLE" }] };
 
 export async function closeNotifications(refIds: unknown, outcome: CloseOutcome) {
   const ids = (Array.isArray(refIds) ? refIds : [refIds]).filter(Boolean);
@@ -208,10 +210,16 @@ export async function markUpdatesRead(userId: string) {
 
 const RANK: Record<WhatsAppStatus, number> = { accepted: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
 
+/**
+ * True only for our own statuses. Not `status in RANK`: that is also true
+ * for names every object inherits, like "constructor" or "toString".
+ */
+const isWhatsAppStatus = (status: string): status is WhatsAppStatus => (WHATSAPP_STATUSES as readonly string[]).includes(status);
+
 /** A delivery update from WhatsApp. A status only moves forward (sent, delivered, read). */
 export async function recordWhatsAppStatus(messageId: string, status: string, error?: string | null) {
-  if (!(status in RANK)) return; // "played", "deleted": not tracked
-  const next = status as WhatsAppStatus;
+  if (!isWhatsAppStatus(status)) return; // "played", "deleted": not tracked
+  const next = status;
   const earlier = WHATSAPP_STATUSES.filter((s) => RANK[s] < RANK[next]);
   await connectDB();
   await Notification.updateOne(

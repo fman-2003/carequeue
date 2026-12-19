@@ -1,7 +1,8 @@
 import { Mark } from "@/components/layout/Mark";
 import { Reveal } from "@/components/landing/Reveal";
-import { CtaLink, Eyebrow, PANEL, WRAP } from "@/components/landing/parts";
-import { NUMBERS, PRIMARY_CTA } from "@/components/landing/content";
+import { Eyebrow, PANEL, WRAP } from "@/components/landing/parts";
+import { RoleCta } from "@/components/landing/RoleCta";
+import { NUMBERS } from "@/components/landing/content";
 import { cn } from "@/lib/utils";
 
 /*
@@ -74,7 +75,7 @@ export function Numbers() {
           </Reveal>
 
           <Reveal blur={false} className="mt-14 flex justify-center">
-            <CtaLink href={PRIMARY_CTA.href}>{PRIMARY_CTA.label}</CtaLink>
+            <RoleCta />
           </Reveal>
         </div>
       </div>

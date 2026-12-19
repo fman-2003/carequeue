@@ -1,8 +1,9 @@
 import Image from "next/image";
 import { Enter } from "@/components/landing/Reveal";
-import { CtaLink, Eyebrow } from "@/components/landing/parts";
+import { Eyebrow } from "@/components/landing/parts";
+import { RoleCta } from "@/components/landing/RoleCta";
 import { AppFrame, WhatsAppToast } from "@/components/landing/product/AppFrame";
-import { PRIMARY_CTA, PRODUCT } from "@/components/landing/content";
+import { PRODUCT } from "@/components/landing/content";
 
 /**
  * The product page's first screen: centred words on the green panel and the
@@ -33,7 +34,7 @@ export function ProductHero() {
             <p className="mx-auto mt-6 max-w-[40rem] text-[17px] leading-relaxed text-white/85 sm:text-lg">{PRODUCT.hero.body}</p>
           </Enter>
           <Enter delay={0.4} className="mt-9 flex justify-center">
-            <CtaLink href={PRIMARY_CTA.href}>{PRIMARY_CTA.label}</CtaLink>
+            <RoleCta />
           </Enter>
         </div>
 
