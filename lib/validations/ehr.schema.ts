@@ -15,6 +15,21 @@ const objectId = z
   .string()
   .regex(/^[0-9a-fA-F]{24}$/, "Invalid id");
 
+/** The most medicines one profile may list. */
+export const MAX_MEDICATIONS = 100;
+
+/** One current medicine, as a doctor adds it to a patient's profile. */
+export const medicationSchema = z.object({
+  name: shortText().min(1, "Name the medicine"),
+  dosage: shortText(100).min(1, "Add the dose"),
+  frequency: shortText(100).min(1, "Add how often it is taken"),
+});
+
+/**
+ * The profile the patient fills in. It has no `currentMedications`: the
+ * doctor's add/remove routes are the only writers of that list, so a whole
+ * profile save can never wipe it. z.object drops keys it does not list.
+ */
 export const medicalProfileSchema = z.object({
   bloodGroup: z
     .enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"])
@@ -26,16 +41,6 @@ export const medicalProfileSchema = z.object({
   weight: z.number().min(0).max(700).optional(),
   allergies: z.array(shortText()).max(100).optional(),
   chronicConditions: z.array(shortText()).max(100).optional(),
-  currentMedications: z
-    .array(
-      z.object({
-        name: shortText().min(1),
-        dosage: shortText(100).min(1),
-        frequency: shortText(100).min(1),
-      }),
-    )
-    .max(100)
-    .optional(),
   pastSurgeries: z.array(shortText()).max(100).optional(),
   familyHistory: z.array(shortText()).max(100).optional(),
   emergencyContact: z
@@ -112,6 +117,7 @@ export const documentUploadSchema = z.object({
 });
 
 export type MedicalProfileInput = z.infer<typeof medicalProfileSchema>;
+export type MedicationInput = z.infer<typeof medicationSchema>;
 export type VisitRecordInput = z.infer<typeof visitRecordSchema>;
 export type UpdateVisitRecordInput = z.infer<typeof updateVisitRecordSchema>;
 export type DocumentUploadInput = z.infer<typeof documentUploadSchema>;

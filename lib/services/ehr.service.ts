@@ -5,8 +5,11 @@ import MedicalDocument from "@/lib/models/MedicalDocument";
 import Appointment from "@/lib/models/Appointment";
 import RecordAccessLog from "@/lib/models/RecordAccessLog";
 import { AppError } from "@/lib/security/errors";
+import { escapeRegex } from "@/lib/utils/text";
 import {
+  MAX_MEDICATIONS,
   MedicalProfileInput,
+  MedicationInput,
   VisitRecordInput,
   UpdateVisitRecordInput,
 } from "@/lib/validations/ehr.schema";
@@ -38,6 +41,65 @@ export async function upsertMedicalProfile(
     { $set: data, $setOnInsert: { patientId } },
     { returnDocument: "after", upsert: true, setDefaultsOnInsert: true },
   );
+}
+
+// CURRENT MEDICINES (a doctor edits them in the patient chart)
+type Medicines = { currentMedications?: (MedicationInput & { _id: unknown })[] } | null;
+
+/**
+ * Adds one medicine. `$push` changes only this list, so a doctor never
+ * overwrites what the patient saved in their profile at the same time.
+ * The "not already listed" and "not full" checks sit in the update's own
+ * filter, so two requests at once (two doctors, a double click) cannot both
+ * pass them. Creates the profile first if the patient has none yet.
+ */
+export async function addMedication(patientId: string, medication: MedicationInput) {
+  await connectDB();
+
+  await MedicalProfile.updateOne({ patientId }, { $setOnInsert: { patientId } }, { upsert: true, setDefaultsOnInsert: true }).catch(
+    (err: { code?: number }) => {
+      // 11000: another request created the profile a moment earlier. Fine.
+      if (err?.code !== 11000) throw err;
+    },
+  );
+
+  const sameName = new RegExp(`^${escapeRegex(medication.name)}$`, "i");
+  const profile = await MedicalProfile.findOneAndUpdate(
+    {
+      patientId,
+      // Fewer than MAX_MEDICATIONS: the last allowed position is still empty.
+      [`currentMedications.${MAX_MEDICATIONS - 1}`]: { $exists: false },
+      "currentMedications.name": { $not: sameName },
+    },
+    { $push: { currentMedications: medication } },
+    { returnDocument: "after", runValidators: true },
+  )
+    .select("currentMedications")
+    .lean<Medicines>();
+  if (profile) return profile.currentMedications ?? [];
+
+  // Nothing matched: say which check stopped it.
+  const current = await MedicalProfile.findOne({ patientId }).select("currentMedications").lean<Medicines>();
+  if (current?.currentMedications?.some((m) => sameName.test(m.name))) {
+    throw new AppError(`${medication.name} is already on the list`, 409);
+  }
+  throw new AppError(`A patient can have at most ${MAX_MEDICATIONS} medicines listed`, 400);
+}
+
+/** Removes one medicine by its id. */
+export async function removeMedication(patientId: string, medicationId: string) {
+  await connectDB();
+
+  const profile = await MedicalProfile.findOneAndUpdate(
+    { patientId, "currentMedications._id": medicationId },
+    { $pull: { currentMedications: { _id: medicationId } } },
+    { returnDocument: "after" },
+  )
+    .select("currentMedications")
+    .lean<Medicines>();
+  // Already gone (another doctor removed it) reads the same as never there.
+  if (!profile) throw new AppError("That medicine is no longer on the list", 404);
+  return profile.currentMedications ?? [];
 }
 
 // VISIT RECORDS

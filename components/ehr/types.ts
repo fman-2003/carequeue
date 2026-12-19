@@ -2,6 +2,8 @@
 
 type Named = { _id: string; name: string } | null;
 
+export type Medication = { _id: string; name: string; dosage: string; frequency: string };
+
 export type MedicalProfile = {
   bloodGroup?: string;
   genotype?: string;
@@ -11,7 +13,7 @@ export type MedicalProfile = {
   weight?: number;
   allergies?: string[];
   chronicConditions?: string[];
-  currentMedications?: { name: string; dosage: string; frequency: string }[];
+  currentMedications?: Medication[];
   pastSurgeries?: string[];
   familyHistory?: string[];
   emergencyContact?: { name: string; relationship: string; phone: string };

@@ -14,6 +14,12 @@ export interface VoiceTiming {
 const MAX_ENTRIES = 200;
 const entries: VoiceTiming[] = [];
 
+/** Starts a stopwatch. Call the result to get the milliseconds since. */
+export function startTimer(): () => number {
+  const start = performance.now();
+  return () => performance.now() - start;
+}
+
 export function logVoiceTiming(
   step: string,
   ms: number | null,

@@ -2,14 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import { MessageCircle, RotateCcw, SendHorizontal, Square, Volume2, X } from "lucide-react";
+import { MessageCircle, RotateCcw, SendHorizontal, X } from "lucide-react";
 import { useSession } from "@/components/layout/SessionProvider";
 import VoiceControls from "@/components/voice/VoiceControls";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { useTextToSpeech } from "@/lib/hooks/useTextToSpeech";
-import { logVoiceTiming } from "@/lib/utils/voiceMetrics";
+import { logVoiceTiming, startTimer } from "@/lib/utils/voiceMetrics";
 import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
 import { streamChat } from "@/lib/hooks/chatStream";
 import { CHAT_TEXT } from "@/lib/i18n/chat";
@@ -22,13 +21,9 @@ type Message = {
   role: "user" | "assistant";
   content: string;
   lang: Language;
-  /** A reply from the model (kept in the server history), not a local notice. */
-  fromServer?: boolean;
-  /** Its Yoruba audio is cached, so a replay is free. */
-  hasAudio?: boolean;
 };
 
-// Fixed into the build. Voice is hidden unless this is "true".
+// Fixed into the build. The mic is hidden unless this is "true".
 const VOICE_ENABLED = process.env.NEXT_PUBLIC_VOICE_ENABLED === "true";
 const GREETING_ID = 0;
 const DRAFT_ID = -1;
@@ -37,8 +32,7 @@ const DRAFT_ID = -1;
  * The patient's booking assistant, in a side sheet opened from the top bar.
  * Replies stream in from /api/chat; the conversation is kept on the server,
  * so this only holds what is on screen. Suggested slots book in one tap.
- * Voice: the mic types what you say; replies can be read aloud, and each
- * Yoruba reply's audio is kept so a replay does not pay for it again.
+ * Voice: the mic types what you say (English or Yoruba). Replies are text only.
  */
 export default function AISchedulingPanel() {
   const { id: userId, clinicId } = useSession();
@@ -51,13 +45,10 @@ export default function AISchedulingPanel() {
   const [suggestions, setSuggestions] = useState<ChatSuggestion[]>([]);
   const [booking, setBooking] = useState<string | null>(null);
   const [chosenLanguage, setChosenLanguage] = useState<Language | null>(null);
-  const [playingId, setPlayingId] = useState<number | null>(null);
 
   const nextId = useRef(GREETING_ID + 1);
   const bottomRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  /** Yoruba reply audio by message id (object URLs). */
-  const audioCache = useRef(new Map<number, string>());
   // The text voice put in the box, so we can tell if the patient changed it.
   const expectedTranscriptRef = useRef<string | null>(null);
 
@@ -65,23 +56,9 @@ export default function AISchedulingPanel() {
   const { data: me } = useSWR<{ user?: { preferredLanguage?: Language } }>("/api/users/me", fetcher);
   const language: Language = chosenLanguage ?? me?.user?.preferredLanguage ?? "en";
   const t = CHAT_TEXT[language];
-  const tts = useTextToSpeech();
-  const { cancel: stopSpeaking } = tts;
-  const playing = tts.speaking ? playingId : null;
 
-  // The assistant goes quiet when the sheet closes.
-  useEffect(() => {
-    if (!open) stopSpeaking();
-  }, [open, stopSpeaking]);
-
-  // Leaving the dashboard stops a reply that is still streaming and frees the audio.
-  useEffect(() => {
-    const cache = audioCache.current;
-    return () => {
-      abortRef.current?.abort();
-      cache.forEach((url) => URL.revokeObjectURL(url));
-    };
-  }, []);
+  // Leaving the dashboard stops a reply that is still streaming.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
@@ -99,33 +76,16 @@ export default function AISchedulingPanel() {
     api("/api/users/profile", { method: "PATCH", body: JSON.stringify({ preferredLanguage: next }) }).catch(() => {});
   }
 
-  /** Reads a message aloud. English: the browser. Yoruba: cached audio, else the server (latest reply only). */
-  async function playMessage(m: Message, force: boolean) {
-    setPlayingId(m.id);
-    if (m.lang === "en") return tts.speak(m.content, force);
-    const cached = audioCache.current.get(m.id);
-    if (cached) return tts.playAudio(cached);
-    const url = await tts.speakLastReply(force);
-    if (!url) return;
-    audioCache.current.set(m.id, url);
-    setMessages((prev) => prev.map((x) => (x.id === m.id ? { ...x, hasAudio: true } : x)));
-  }
-
   async function sendMessage(text: string) {
     const userMessage = text.trim();
     if (!userMessage || loading) return;
-
-    if (VOICE_ENABLED) {
-      stopSpeaking(); // a new question silences the old answer
-      tts.unlock(); // lets later replies speak on iPhone/Safari
-    }
 
     // Was this text spoken? If so, did the patient change it before sending?
     const transcript = expectedTranscriptRef.current;
     expectedTranscriptRef.current = null;
     const fromVoice = transcript !== null;
     if (fromVoice) logVoiceTiming("transcript-check", null, { edited: userMessage !== transcript });
-    const startedAt = performance.now();
+    const elapsed = startTimer();
 
     setSuggestions([]);
     add({ role: "user", content: userMessage, lang: language });
@@ -154,7 +114,7 @@ export default function AISchedulingPanel() {
         },
         controller.signal,
       );
-      if (VOICE_ENABLED) logVoiceTiming("chat", performance.now() - startedAt, { ok: !problem, fromVoice });
+      if (VOICE_ENABLED) logVoiceTiming("chat", elapsed(), { ok: !problem, fromVoice });
     } catch (err) {
       if (controller.signal.aborted) return;
       problem = err instanceof ApiError ? err.message : t.failed;
@@ -165,12 +125,9 @@ export default function AISchedulingPanel() {
     }
 
     const finished = reply.trim();
-    const answer: Message | null = finished ? { id: nextId.current++, role: "assistant", content: finished, lang: language, fromServer: true } : null;
+    const answer: Message | null = finished ? { id: nextId.current++, role: "assistant", content: finished, lang: language } : null;
     const notice: Message | null = problem ? { id: nextId.current++, role: "assistant", content: problem, lang: language } : null;
     setMessages((prev) => [...prev, ...(answer ? [answer] : []), ...(notice ? [notice] : [])]);
-    // Spoken only when the speaker is on (the hook checks). On a failed
-    // turn the server's "last reply" is an older one, so stay quiet.
-    if (VOICE_ENABLED && answer && !problem) void playMessage(answer, false);
   }
 
   function handleSend() {
@@ -181,7 +138,6 @@ export default function AISchedulingPanel() {
   }
 
   async function book(s: ChatSuggestion) {
-    if (VOICE_ENABLED) stopSpeaking();
     setBooking(`${s.doctorId}|${s.date}|${s.timeSlot}`);
     setSuggestions([]);
     try {
@@ -201,22 +157,12 @@ export default function AISchedulingPanel() {
 
   function clearChat() {
     abortRef.current?.abort();
-    stopSpeaking();
-    audioCache.current.forEach((url) => URL.revokeObjectURL(url));
-    audioCache.current.clear();
     setMessages([]);
     setDraft(null);
     setSuggestions([]);
     setInput("");
     api("/api/chat", { method: "DELETE" }).catch(() => {});
   }
-
-  const lastServerReply = [...messages].reverse().find((m) => m.fromServer)?.id;
-  const canReplay = (m: Message) =>
-    VOICE_ENABLED &&
-    m.role === "assistant" &&
-    m.id !== DRAFT_ID &&
-    (m.lang === "en" ? tts.supported : m.hasAudio || m.id === lastServerReply);
 
   const shown: Message[] = [{ id: GREETING_ID, role: "assistant", content: t.greeting, lang: language }, ...messages];
   if (draft) shown.push({ id: DRAFT_ID, role: "assistant", content: draft, lang: language });
@@ -267,7 +213,7 @@ export default function AISchedulingPanel() {
 
         <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
           {shown.map((m) => (
-            <div key={m.id} className={cn("flex items-end gap-1.5", m.role === "user" ? "justify-end" : "justify-start")}>
+            <div key={m.id} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
               <div
                 lang={m.lang}
                 className={cn(
@@ -277,17 +223,6 @@ export default function AISchedulingPanel() {
               >
                 {m.content}
               </div>
-              {canReplay(m) && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="shrink-0 text-muted-foreground"
-                  aria-label={playing === m.id ? "Stop reading" : "Read aloud"}
-                  onClick={() => (playing === m.id ? stopSpeaking() : void playMessage(m, true))}
-                >
-                  {playing === m.id ? <Square /> : <Volume2 />}
-                </Button>
-              )}
             </div>
           ))}
 
@@ -357,12 +292,7 @@ export default function AISchedulingPanel() {
                 expectedTranscriptRef.current = next.trim();
                 setInput(next);
               }}
-              onBeforeRecord={stopSpeaking}
-              speakerSupported={tts.supported}
               language={language}
-              speakerOn={tts.enabled}
-              speaking={tts.speaking}
-              onToggleSpeaker={tts.toggle}
             />
           )}
           <p className="mt-2 hidden text-xs text-muted-foreground sm:block">{t.hint}</p>

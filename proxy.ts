@@ -36,7 +36,7 @@ function buildCsp(nonce: string): string {
     "img-src 'self' data: blob: https://res.cloudinary.com",
     "font-src 'self' data:",
     "connect-src 'self' https://api.cloudinary.com",
-    "media-src 'self' blob: https://res.cloudinary.com",
+    "media-src 'self' https://res.cloudinary.com",
 
     // Patient documents (PDFs) open in their own tab, never framed in.
     "object-src 'none'",

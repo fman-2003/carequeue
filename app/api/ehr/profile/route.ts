@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   authenticate,
   assertSameOrigin,
+  requireRole,
 } from "@/lib/auth/middleware";
+import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { resolvePatientAccess } from "@/lib/auth/access";
 import { medicalProfileSchema } from "@/lib/validations/ehr.schema";
 import {
@@ -33,12 +35,23 @@ export async function GET(req: NextRequest) {
   }
 }
 
+/**
+ * PATCH /api/ehr/profile: the patient saves their own health profile.
+ * Patients only. Doctors read it, and change only the current medicines,
+ * through /api/ehr/patients/:patientId/medications.
+ */
 export async function PATCH(req: NextRequest) {
   const originError = assertSameOrigin(req);
   if (originError) return originError;
 
   const { payload, error } = await authenticate(req);
   if (error) return error;
+
+  const roleError = requireRole(payload.role, ["patient"]);
+  if (roleError) return roleError;
+
+  const limited = enforceRateLimit(req, "ehr-profile", RATE_LIMITS.write, payload.userId);
+  if (limited) return limited;
 
   try {
     const body = (await readJson(req)) as Record<string, unknown>;

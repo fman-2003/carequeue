@@ -36,7 +36,7 @@ export function ResetPasswordForm() {
   useEffect(() => {
     if (read.current) return;
     read.current = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the URL is only readable in the browser
+    // The URL is only readable in the browser.
     setToken(readToken());
   }, []);
 

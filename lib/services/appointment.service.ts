@@ -9,6 +9,7 @@ import { predictNoShow } from "@/lib/services/prediction.service";
 import { afterBooking, afterStatusChange, type AppointmentLike } from "@/lib/services/appointment-events";
 import { closeNotifications } from "@/lib/services/notification.service";
 import { runInBackground } from "@/lib/utils/background";
+import { escapeRegex } from "@/lib/utils/text";
 import { isBookableSlot, type ClinicHours, type DoctorSchedule } from "@/lib/utils/generateSlots";
 import { isPatientAtClinic, visiblePatient } from "@/lib/auth/access";
 import { addDays, dateOnly, lagosToday, slotTimes, toYmd } from "@/lib/utils/time";
@@ -38,11 +39,6 @@ function scopeFor(viewer: Viewer): Record<string, unknown> | null {
   if (viewer.role === "admin" && viewer.clinicId) return { clinicId: viewer.clinicId };
   if (viewer.role === "patient") return { patientId: viewer.userId };
   return null;
-}
-
-/** Makes user input match literally inside a RegExp (no injected patterns). */
-function escapeRegex(text: string) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 const dayStart = (ymd: string) => slotTimes(ymd, "00:00 - 00:01").startsAt;

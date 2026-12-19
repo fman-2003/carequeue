@@ -3,7 +3,8 @@ import { Plus } from "lucide-react";
 import consult from "@/public/doctor-talking-to-patient.jpg";
 import { Reveal } from "@/components/landing/Reveal";
 import { CtaLink, Eyebrow, PANEL, WRAP } from "@/components/landing/parts";
-import { PRIMARY_CTA, PRODUCT } from "@/components/landing/content";
+import { RoleCta } from "@/components/landing/RoleCta";
+import { PRODUCT } from "@/components/landing/content";
 import { cn } from "@/lib/utils";
 
 /**
@@ -65,9 +66,7 @@ export function Close() {
               {close.title}
             </h2>
             <p className="mt-6 text-lg text-white/85">{close.body}</p>
-            <CtaLink href={PRIMARY_CTA.href} className="mt-9">
-              {PRIMARY_CTA.label}
-            </CtaLink>
+            <RoleCta className="mt-9" />
           </Reveal>
         </div>
       </div>

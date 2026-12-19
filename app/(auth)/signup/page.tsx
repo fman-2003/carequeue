@@ -7,11 +7,13 @@ export const metadata: Metadata = {
   description: "Create a CareQueue account to book clinic visits ahead, as a patient, a doctor or a clinic owner.",
 };
 
-export default function SignupPage() {
+/** `?role=doctor` (from the landing page buttons) picks that role first. The form checks the value. */
+export default async function SignupPage({ searchParams }: { searchParams: Promise<{ role?: string | string[] }> }) {
+  const { role } = await searchParams;
   return (
     <>
       <AuthHeader title="Create your account" prompt="Already have an account?" linkText="Sign in" href="/login" />
-      <SignupForm />
+      <SignupForm initialRole={typeof role === "string" ? role : undefined} />
     </>
   );
 }

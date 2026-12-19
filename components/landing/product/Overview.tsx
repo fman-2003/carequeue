@@ -1,7 +1,8 @@
 import { CalendarCheck2, CalendarHeart, HeartPulse, Languages, ShieldCheck, Sunrise } from "lucide-react";
 import { Reveal } from "@/components/landing/Reveal";
-import { CtaLink, Eyebrow, PANEL, WRAP } from "@/components/landing/parts";
-import { PRIMARY_CTA, PRODUCT } from "@/components/landing/content";
+import { Eyebrow, PANEL, WRAP } from "@/components/landing/parts";
+import { RoleCta } from "@/components/landing/RoleCta";
+import { PRODUCT } from "@/components/landing/content";
 import { cn } from "@/lib/utils";
 
 const OVERVIEW_ICONS = [CalendarCheck2, ShieldCheck, Languages];
@@ -57,9 +58,7 @@ export function Value() {
             </Reveal>
             <Reveal delay={0.1}>
               <p className="max-w-[34rem] text-lg leading-relaxed text-white/80">{value.body}</p>
-              <CtaLink href={PRIMARY_CTA.href} className="mt-7">
-                {PRIMARY_CTA.label}
-              </CtaLink>
+              <RoleCta className="mt-7" />
             </Reveal>
           </div>
 

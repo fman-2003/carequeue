@@ -26,14 +26,16 @@ type Code = {
 
 const when = new Intl.DateTimeFormat("en-NG", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Lagos" });
 
+/** Unused and not yet expired. Checked against the clock on each render. */
+const isOpen = (c: Code, now = Date.now()) => !c.isUsed && !!c.expiresAt && new Date(c.expiresAt).getTime() > now;
+
 export default function InviteCodesSection() {
   const { data, error, mutate } = useSWR<{ codes: Code[] }>("/api/clinics/invite", fetcher);
   const [busy, setBusy] = useState("");
   const [copied, setCopied] = useState("");
 
-  const now = Date.now();
   const codes = data?.codes ?? [];
-  const open = codes.filter((c) => !c.isUsed && c.expiresAt && new Date(c.expiresAt).getTime() > now);
+  const open = codes.filter((c) => isOpen(c));
   const used = codes.filter((c) => c.isUsed);
 
   async function generate() {
