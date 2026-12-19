@@ -133,11 +133,15 @@ export function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     /*
-     * Everything except Next's static output and the favicon. Prefetches
-     * are skipped: they render no document, so they need no nonce.
+     * Everything except Next's static output (/_next/static/...), the image
+     * optimizer (/_next/image) and the static app/favicon.ico. Each is exact:
+     * "/" after static, "$" (end of path) after the others, and an escaped
+     * "." so a look-alike path such as /favicon.ico/x still gets the
+     * security headers. Prefetches are skipped: they render no document, so
+     * they need no nonce.
      */
     {
-      source: "/((?!_next/static|_next/image|favicon.ico).*)",
+      source: "/((?!_next/static/|_next/image$|favicon\\.ico$).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },
