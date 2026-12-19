@@ -19,7 +19,8 @@
     "whatsapp:templates": "node --env-file=.env.local --import tsx scripts/whatsapp-templates.ts",
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "eval:yoruba": "node --env-file=.env.local --import tsx scripts/yoruba-eval.ts",
-    "check:chat": "node --env-file=.env.local --import tsx scripts/chat-check.ts"
+    "favicon": "node --import tsx scripts/make-favicon.ts",
+    "check:chat":"node --env-file=.env.local --import tsx scripts/chat-check.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
