@@ -1,0 +1,115 @@
+# Checks every pull request into main and every push to main.
+# Deploys are not done here: Vercel builds each push from its GitHub app.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch: # a "Run workflow" button in the Actions tab
+
+# Read-only token: no job here writes to the repo.
+permissions:
+  contents: read
+
+# A new push to a pull request stops that pull request's older run.
+# Runs on main always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Test-only values, never used by a real deployment. The app refuses to
+# start without a JWT secret of 32+ characters and a database address.
+env:
+  JWT_SECRET: ci-only-not-a-real-secret-0123456789abcdef
+  JWT_EXPIRES_IN: 1d
+  MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
+  NEXT_PUBLIC_APP_URL: http://127.0.0.1:3001
+  NOTIFICATIONS_DISABLED: "1"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  check:
+    name: Lint, types, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Actions are pinned to a commit, not a tag: a tag can be moved.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:run
+
+      # Next reuses its build cache between runs (see Next's CI caching guide).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'components/**', 'lib/**', '*.ts', '*.mjs') }}
+          restore-keys: nextjs-${{ hashFiles('package-lock.json') }}-
+      - run: npm run build
+
+  integration:
+    name: Integration tests (MongoDB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # A throwaway MongoDB on the runner. Transactions need a replica set,
+      # so it starts as a one-member set.
+      - name: Start MongoDB
+        run: |
+          docker run -d --name mongo -p 27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+          ask() { docker exec mongo mongosh --quiet --eval "$1" > /dev/null 2>&1; }
+          # Wait up to 60s for the server, then up to 60s for it to accept writes.
+          for i in $(seq 60); do ask "db.runCommand({ ping: 1 })" && break; sleep 1; done
+          docker exec mongo mongosh --quiet --eval "rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })"
+          for i in $(seq 60); do ask "quit(db.hello().isWritablePrimary ? 0 : 1)" && exit 0; sleep 1; done
+          echo "MongoDB did not become ready"; docker logs mongo; exit 1
+
+      - run: npm ci
+      - run: npm run test:integration
+
+  e2e:
+    name: Browser tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Only the engines the projects below use, with their Linux libraries.
+      - run: npx playwright install --with-deps chromium firefox webkit
+      # The voice test needs a real login and a speech key, so it stays local.
+      # The branded Chrome and Edge projects are skipped: they use the same
+      # engine as chromium.
+      - run: >-
+          npx playwright test
+          --project=chromium --project=firefox --project=webkit
+          --project="Mobile Chrome" --project="Mobile Safari"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14

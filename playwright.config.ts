@@ -18,7 +18,8 @@ const VOICE_CLIP =
   path.resolve(__dirname, "tests/fixtures/voice/clip-01.wav");
 
 export default defineConfig({
-  testDir: "./tests",
+  // Only the browser tests. tests/integration holds Vitest files.
+  testDir: "./tests/e2e",
   /* Run tests in files in parallel */
   fullyParallel: true,
   /* Fail the build on CI if you accidentally left test.only in the source code. */
@@ -28,7 +29,8 @@ export default defineConfig({
   /* Opt out of parallel tests on CI. */
   workers: process.env.CI ? 1 : undefined,
   /* Reporter to use. See https://playwright.dev/docs/test-reporters */
-  reporter: "html",
+  // On CI: failures show on the pull request, and a report is saved.
+  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : "html",
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {
     /* Base URL to use in actions like `await page.goto('')`. */
