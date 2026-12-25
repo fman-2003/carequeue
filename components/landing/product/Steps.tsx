@@ -3,7 +3,8 @@
 import { useRef, useState } from "react";
 import { AnimatePresence, motion, useMotionValueEvent, useScroll } from "motion/react";
 import { Reveal } from "@/components/landing/Reveal";
-import { Eyebrow, PANEL, WRAP } from "@/components/landing/parts";
+import { Eyebrow, WRAP } from "@/components/landing/parts";
+import { Panel } from "@/components/landing/scroll";
 import { StepVisual } from "@/components/landing/product/StepVisuals";
 import { PRODUCT } from "@/components/landing/content";
 import { cn } from "@/lib/utils";
@@ -30,7 +31,7 @@ export function Steps() {
 
   return (
     <section id="steps" aria-labelledby="steps-title" className="mt-3">
-      <div className={cn(PANEL, "bg-ground-night text-white")}>
+      <Panel className="bg-ground-night text-white">
         <div className={cn(WRAP, "pt-20 lg:pt-28")}>
           <Reveal>
             <Eyebrow className="text-glow/80">{PRODUCT.steps.eyebrow}</Eyebrow>
@@ -119,7 +120,7 @@ export function Steps() {
             </div>
           </div>
         </div>
-      </div>
+      </Panel>
     </section>
   );
 }

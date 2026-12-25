@@ -2,7 +2,8 @@ import Image from "next/image";
 import { Plus } from "lucide-react";
 import consult from "@/public/doctor-talking-to-patient.jpg";
 import { Reveal } from "@/components/landing/Reveal";
-import { CtaLink, Eyebrow, PANEL, WRAP } from "@/components/landing/parts";
+import { CtaLink, Eyebrow, WRAP } from "@/components/landing/parts";
+import { Panel } from "@/components/landing/scroll";
 import { RoleCta } from "@/components/landing/RoleCta";
 import { PRODUCT } from "@/components/landing/content";
 import { cn } from "@/lib/utils";
@@ -51,7 +52,7 @@ export function Close() {
   const { close } = PRODUCT;
   return (
     <section aria-labelledby="close-title">
-      <div className={cn(PANEL, "group relative isolate bg-ground-deep")}>
+      <Panel className="group relative isolate bg-ground-deep">
         <Image
           src={consult}
           alt=""
@@ -69,7 +70,7 @@ export function Close() {
             <RoleCta className="mt-9" />
           </Reveal>
         </div>
-      </div>
+      </Panel>
     </section>
   );
 }

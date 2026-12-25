@@ -1,7 +1,8 @@
 import Image from "next/image";
 import treatment from "@/public/doctor-handling-patient.jpg";
 import { Reveal } from "@/components/landing/Reveal";
-import { CtaLink, PANEL, WRAP } from "@/components/landing/parts";
+import { CtaLink, WRAP } from "@/components/landing/parts";
+import { Panel } from "@/components/landing/scroll";
 import { WhyTimeline } from "@/components/landing/home/WhyTimeline";
 import { WHY } from "@/components/landing/content";
 import { cn } from "@/lib/utils";
@@ -17,11 +18,12 @@ const CHIP = "rounded-full border border-white/40 px-4 py-2 font-mono text-[12px
  * size of the section, so it pins to the top of the screen until the
  * section's end pushes it away. The panel uses `overflow: clip` for its
  * round corners, because `overflow: hidden` would stop sticky working.
+ * No top margin: the word row above it gives the space.
  */
 export function Why() {
   return (
-    <section id="why" aria-labelledby="why-title" className="mt-24 scroll-mt-24 lg:mt-32">
-      <div className={cn(PANEL, "relative bg-ground-deep")}>
+    <section id="why" aria-labelledby="why-title" className="scroll-mt-24">
+      <Panel className="relative bg-ground-deep">
         <div aria-hidden="true" className="absolute inset-0">
           <div className="sticky top-0 h-svh bg-meadow" />
         </div>
@@ -83,7 +85,7 @@ export function Why() {
             </Reveal>
           </div>
         </div>
-      </div>
+      </Panel>
     </section>
   );
 }

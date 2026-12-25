@@ -1,6 +1,7 @@
 import { Mark } from "@/components/layout/Mark";
 import { Reveal } from "@/components/landing/Reveal";
-import { Eyebrow, PANEL, WRAP } from "@/components/landing/parts";
+import { Eyebrow, WRAP } from "@/components/landing/parts";
+import { Panel } from "@/components/landing/scroll";
 import { RoleCta } from "@/components/landing/RoleCta";
 import { NUMBERS } from "@/components/landing/content";
 import { cn } from "@/lib/utils";
@@ -21,7 +22,7 @@ const BRANCHES = [
 export function Numbers() {
   return (
     <section id="numbers" aria-labelledby="numbers-title" className="mt-3 scroll-mt-24">
-      <div className={cn(PANEL, "bg-foreground text-white")}>
+      <Panel className="bg-foreground text-white">
         <div className={cn(WRAP, "py-20 lg:py-28")}>
           <Reveal>
             <Eyebrow className="text-white/80">{NUMBERS.eyebrow}</Eyebrow>
@@ -78,7 +79,7 @@ export function Numbers() {
             <RoleCta />
           </Reveal>
         </div>
-      </div>
+      </Panel>
     </section>
   );
 }

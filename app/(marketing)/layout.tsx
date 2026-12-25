@@ -1,5 +1,6 @@
 import { SiteNav } from "@/components/landing/SiteNav";
 import { SiteFooter } from "@/components/landing/SiteFooter";
+import { ScrollProgress } from "@/components/landing/scroll";
 import { hasSession } from "@/lib/auth/currentUser";
 
 /**
@@ -17,6 +18,7 @@ export default async function MarketingLayout({ children }: { children: React.Re
       >
         Skip to content
       </a>
+      <ScrollProgress />
       <SiteNav signedIn={signedIn} />
       <main id="main">{children}</main>
       <SiteFooter />
