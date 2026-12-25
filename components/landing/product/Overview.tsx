@@ -1,6 +1,7 @@
 import { CalendarCheck2, CalendarHeart, HeartPulse, Languages, ShieldCheck, Sunrise } from "lucide-react";
 import { Reveal } from "@/components/landing/Reveal";
-import { Eyebrow, PANEL, WRAP } from "@/components/landing/parts";
+import { Eyebrow, WRAP } from "@/components/landing/parts";
+import { Panel } from "@/components/landing/scroll";
 import { RoleCta } from "@/components/landing/RoleCta";
 import { PRODUCT } from "@/components/landing/content";
 import { cn } from "@/lib/utils";
@@ -47,7 +48,7 @@ export function Value() {
   const { value } = PRODUCT;
   return (
     <section aria-labelledby="value-title">
-      <div className={cn(PANEL, "bg-foreground text-background")}>
+      <Panel className="bg-foreground text-background">
         <div className={cn(WRAP, "py-20 lg:py-28")}>
           <div className="grid gap-10 lg:grid-cols-[1.5fr_1fr] lg:items-end">
             <Reveal>
@@ -79,7 +80,7 @@ export function Value() {
             })}
           </ul>
         </div>
-      </div>
+      </Panel>
     </section>
   );
 }

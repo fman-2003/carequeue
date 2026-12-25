@@ -3,11 +3,15 @@ import { Enter } from "@/components/landing/Reveal";
 import { Eyebrow } from "@/components/landing/parts";
 import { RoleCta } from "@/components/landing/RoleCta";
 import { AppFrame, WhatsAppToast } from "@/components/landing/product/AppFrame";
+import { ScrollShift } from "@/components/landing/scroll";
 import { PRODUCT } from "@/components/landing/content";
 
 /**
  * The product page's first screen: centred words on the green panel and the
  * real appointments screen rising from its bottom edge, cut off by the panel.
+ * As the page starts to scroll, the screen grows from 92% to full size and
+ * rises 32px; the WhatsApp toast rises a little more, so it seems to float
+ * above it.
  */
 export function ProductHero() {
   return (
@@ -40,11 +44,15 @@ export function ProductHero() {
 
         {/* A negative bottom margin lets the panel's edge cut the frame off. */}
         <Enter delay={0.55} className="relative z-10 mx-auto -mb-28 mt-14 w-[calc(100%-2.5rem)] max-w-[68rem] sm:-mb-20 lg:mt-20">
-          <AppFrame />
+          <ScrollShift scale={[0.92, 1]} y={[32, 0]} className="origin-top">
+            <AppFrame />
+          </ScrollShift>
           <Enter delay={1.3} className="absolute -top-40 -right-4 hidden xl:block">
-            <div aria-hidden="true">
-              <WhatsAppToast />
-            </div>
+            <ScrollShift y={[0, -40]}>
+              <div aria-hidden="true">
+                <WhatsAppToast />
+              </div>
+            </ScrollShift>
           </Enter>
         </Enter>
       </div>

@@ -4,17 +4,18 @@ import { Enter } from "@/components/landing/Reveal";
 import { Eyebrow } from "@/components/landing/parts";
 import { RoleCta } from "@/components/landing/RoleCta";
 import { HERO } from "@/components/landing/content";
+import { HeroCard, HeroDrift } from "@/components/landing/home/HeroCard";
 
 /**
  * The first screen: a dark olive card with an inner frame line. Words on
  * the left, the photograph on the right fading into the ground, and three
  * chips sitting on the frame's bottom line. On phones the photograph moves
- * under the words.
+ * under the words. HeroCard shrinks and dims it as the page scrolls on.
  */
 export function Hero() {
   return (
     <section aria-labelledby="hero-title" className="px-2 pt-2 sm:px-4 lg:px-6">
-      <div className="relative flex flex-col overflow-clip rounded-[1.75rem] bg-ground-deep lg:h-[calc(100svh-5.5rem)] lg:min-h-[640px] lg:max-h-[900px] lg:rounded-[2.25rem]">
+      <HeroCard className="relative flex flex-col overflow-clip rounded-[1.75rem] bg-ground-deep lg:h-[calc(100svh-5.5rem)] lg:min-h-[640px] lg:max-h-[900px] lg:rounded-[2.25rem]">
         {/* A soft pool of light behind the words. */}
         <div
           aria-hidden="true"
@@ -43,18 +44,20 @@ export function Hero() {
           </Enter>
         </div>
 
-        <div className="relative h-80 sm:h-[28rem] lg:absolute lg:inset-y-0 lg:right-0 lg:h-auto lg:w-[58%]">
+        <div className="relative h-80 overflow-clip sm:h-[28rem] lg:absolute lg:inset-y-0 lg:right-0 lg:h-auto lg:w-[58%]">
           <Enter kind="zoom" className="absolute inset-0">
-            <Image
-              src={consult}
-              alt="A doctor checks a patient's blood pressure across a desk in a consulting room."
-              fill
-              placeholder="blur"
-              loading="eager"
-              fetchPriority="high"
-              sizes="(min-width: 1024px) 58vw, 100vw"
-              className="object-cover object-[78%_center] [mask-image:linear-gradient(to_bottom,transparent,black_35%)] lg:object-[92%_center] lg:[mask-image:linear-gradient(to_right,transparent,black_38%)]"
-            />
+            <HeroDrift>
+              <Image
+                src={consult}
+                alt="A doctor checks a patient's blood pressure across a desk in a consulting room."
+                fill
+                placeholder="blur"
+                loading="eager"
+                fetchPriority="high"
+                sizes="(min-width: 1024px) 58vw, 100vw"
+                className="object-cover object-[78%_center] [mask-image:linear-gradient(to_bottom,transparent_10%,black_42%)] lg:object-[92%_center] lg:[mask-image:linear-gradient(to_right,transparent,black_38%)]"
+              />
+            </HeroDrift>
           </Enter>
           {/* Settles the bright photograph into the olive card. */}
           <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-ground-deep/55 via-transparent to-transparent" />
@@ -76,7 +79,7 @@ export function Hero() {
             </li>
           ))}
         </ul>
-      </div>
+      </HeroCard>
     </section>
   );
 }

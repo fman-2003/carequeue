@@ -125,6 +125,15 @@ export const STATEMENT = {
   text: "We built CareQueue so no one loses a working day to a clinic queue, and every record goes where the patient goes.",
 };
 
+/**
+ * The big rows of words that slide sideways as the page scrolls (WordRow).
+ * Short phrases read best; each row repeats its list to fill the screen.
+ */
+export const WORD_ROWS = {
+  home: ["Patients book ahead", "Doctors see their day", "Clinics fill gaps"],
+  product: ["Booking", "Reminders", "Waitlist", "Records", "Assistant"],
+} as const;
+
 export const PRODUCT = {
   hero: {
     eyebrow: "The product",

@@ -4,6 +4,9 @@ import { Overview, Value } from "@/components/landing/product/Overview";
 import { Steps } from "@/components/landing/product/Steps";
 import { Trust } from "@/components/landing/product/Trust";
 import { Close, Faq } from "@/components/landing/product/Faq";
+import { NightZone } from "@/components/landing/product/NightZone";
+import { WordRow } from "@/components/landing/scroll";
+import { WORD_ROWS } from "@/components/landing/content";
 
 export const metadata: Metadata = {
   title: "Product · CareQueue",
@@ -17,9 +20,12 @@ export default function ProductPage() {
       <ProductHero />
       <WorksWith />
       <Overview />
-      <Value />
-      <Steps />
+      <NightZone>
+        <Value />
+        <Steps />
+      </NightZone>
       <Trust />
+      <WordRow words={WORD_ROWS.product} className="-mt-10 lg:-mt-16" />
       <Faq />
       <Close />
     </>

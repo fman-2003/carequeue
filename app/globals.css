@@ -5,6 +5,14 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
+ * "pin:" applies a class only where a section may hold still on the screen
+ * while scrolling steps through it: a wide and tall enough screen, with
+ * motion allowed. PIN_QUERY in components/landing/home/FlowTree.tsx is the
+ * same query for the script; keep the two in step.
+ */
+@custom-variant pin (@media (width >= 64rem) and (height >= 40rem) and (prefers-reduced-motion: no-preference));
+
+/*
  * CareQueue design tokens.
  *
  * The palette ("three-stones") and type pairing ("funnel") were dealt by the
@@ -238,5 +246,31 @@
     &:hover {
       translate: none;
     }
+  }
+}
+
+/*
+ * The rounded panels inset from the page edge (the Panel component). The
+ * box is full width and clip-path cuts it in from the sides, with side
+ * padding of the same size, so the content never moves. --open, from 0 to
+ * 1, is set while scrolling: it opens the panel to the screen edges and
+ * squares its corners. Changing a clip needs no layout work, so it stays
+ * cheap. With reduced motion the panel stays inset.
+ */
+@utility panel {
+  --inset: 0.5rem;
+  --round: 1.75rem;
+  padding-inline: var(--inset);
+  overflow: clip;
+  clip-path: inset(0 calc(var(--inset) * (1 - var(--open, 0))) round calc(var(--round) * (1 - var(--open, 0))));
+  @variant sm {
+    --inset: 1rem;
+  }
+  @variant lg {
+    --inset: 1.5rem;
+    --round: 2.25rem;
+  }
+  @variant motion-reduce {
+    clip-path: inset(0 var(--inset) round var(--round));
   }
 }

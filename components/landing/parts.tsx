@@ -49,6 +49,3 @@ export function CtaLink({
 
 /** Section widths and side padding, shared so every left and right edge lines up. */
 export const WRAP = "mx-auto w-full max-w-[1320px] px-5 sm:px-8 lg:px-12";
-
-/** The rounded panels inset from the page edge (hero, sky panels, dark bands). */
-export const PANEL = "mx-2 overflow-clip rounded-[1.75rem] sm:mx-4 lg:mx-6 lg:rounded-[2.25rem]";
