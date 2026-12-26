@@ -20,7 +20,10 @@
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "eval:yoruba": "node --env-file=.env.local --import tsx scripts/yoruba-eval.ts",
     "favicon": "node --import tsx scripts/make-favicon.ts",
-    "check:chat":"node --env-file=.env.local --import tsx scripts/chat-check.ts"
+    "check:chat": "node --env-file=.env.local --import tsx scripts/chat-check.ts",
+    "tunji:on": "node --env-file=.env.local --import tsx scripts/tunji-switch.ts on",
+    "tunji:off": "node --env-file=.env.local --import tsx scripts/tunji-switch.ts off",
+    "tunji:status": "node --env-file=.env.local --import tsx scripts/tunji-switch.ts status"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",

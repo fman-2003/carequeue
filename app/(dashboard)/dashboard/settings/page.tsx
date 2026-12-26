@@ -22,14 +22,15 @@ import { TRANSFER_RULES, type Language } from "@/lib/constants";
 
 /*
  * Account settings. Patients: their clinic (set once, then changed through
- * the guarded flow), their doctor (a request the doctor answers) and chat
- * language. Doctors: their clinic, read-only, and their own days and
- * hours. Everyone: password.
+ * the guarded flow), their doctor (a request the doctor answers) and
+ * whether Tunji may read their records. Doctors: their clinic, read-only,
+ * and their own days and hours. Everyone: Tunji's language and password.
  */
 
 type Me = {
   clinicId?: string | { _id: string } | null;
   preferredLanguage?: Language;
+  aiConsentAt?: string | null;
 };
 type Clinic = { _id: string; name: string; state?: string };
 
@@ -61,7 +62,8 @@ export default function SettingsPage() {
             <PreferredDoctorCard key={clinicId} onChanged={() => me.mutate()} />
           )}
           {role === "doctor" && clinicId && <ScheduleCard />}
-          {role === "patient" && <LanguageCard current={user.preferredLanguage ?? "en"} onSaved={() => me.mutate()} />}
+          <LanguageCard current={user.preferredLanguage ?? "en"} onSaved={() => me.mutate()} />
+          {role === "patient" && <AiConsentCard on={Boolean(user.aiConsentAt)} onSaved={() => me.mutate()} />}
         </>
       )}
       <PasswordCard />
@@ -212,6 +214,66 @@ function LanguageCard({ current, onSaved }: { current: Language; onSaved: () => 
                 <span className="block text-[13px] text-muted-foreground">{o.note}</span>
               </span>
               {on && <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />}
+            </button>
+          );
+        })}
+      </div>
+    </DataCard>
+  );
+}
+
+const CONSENT_OPTIONS = [
+  { value: false, label: "Off", note: "Tunji cannot read your health records." },
+  { value: true, label: "On", note: "Tunji may read your records to answer you, and to help your doctor summarise them." },
+];
+
+/**
+ * Separate consent for AI use of health records. Off by default; the
+ * patient can turn it off again at any time. Booking help works either way.
+ */
+function AiConsentCard({ on, onSaved }: { on: boolean; onSaved: () => void }) {
+  const [saving, setSaving] = useState<boolean | null>(null);
+
+  async function choose(value: boolean) {
+    if (value === on) return;
+    setSaving(value);
+    try {
+      await api("/api/users/profile", { method: "PATCH", body: JSON.stringify({ aiConsent: value }) });
+      toast.success(value ? "Tunji may now read your records" : "Tunji can no longer read your records");
+      onSaved();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Could not save. Please try again.");
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  return (
+    <DataCard
+      title="Tunji and your health records"
+      description="Tunji is an AI assistant. If you turn this on, it may read your health profile, medicines and visit records when you ask, or when your doctor asks it for a summary. Your doctor's private notes are never shown to you. Records are sent to the AI service only to write each answer. You can turn this off at any time."
+    >
+      <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Let Tunji read my health records">
+        {CONSENT_OPTIONS.map((o) => {
+          const chosen = (saving ?? on) === o.value;
+          return (
+            <button
+              key={o.label}
+              type="button"
+              role="radio"
+              aria-checked={chosen}
+              disabled={saving !== null}
+              onClick={() => choose(o.value)}
+              className={cn(
+                "flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-left transition-colors",
+                chosen ? "border-primary bg-accent" : "border-border hover:bg-muted/50",
+              )}
+            >
+              <span>
+                <span className="block font-medium">{o.label}</span>
+                <span className="block text-[13px] text-muted-foreground">{o.note}</span>
+              </span>
+              {chosen && <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />}
             </button>
           );
         })}

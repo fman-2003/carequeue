@@ -24,6 +24,11 @@ export interface IUser extends Document {
   phone?: string;
   /** Set by replying STOP on WhatsApp. App notifications still arrive. */
   whatsappOptOut: boolean;
+  /**
+   * Patients only. When the patient let Tunji (the AI assistant) read their
+   * health records, for themselves or for their doctor. Null means no.
+   */
+  aiConsentAt?: Date | null;
   /** Doctors only. Empty means the clinic's full days and hours. */
   schedule?: DoctorSchedule | null;
   isVerified: boolean;
@@ -81,6 +86,7 @@ const UserSchema = new Schema<IUser>(
      */
     phone: { type: String, unique: true, sparse: true, trim: true },
     whatsappOptOut: { type: Boolean, default: false },
+    aiConsentAt: { type: Date, default: null },
     /**
      * A doctor's own working days and hours, always inside the clinic's
      * (checked when saved, see /api/doctors/schedule). Patients can only

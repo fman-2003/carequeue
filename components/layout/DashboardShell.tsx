@@ -15,7 +15,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { SPRING_SNAPPY } from "@/components/motion/springs";
-import AISchedulingPanel from "@/components/layout/AISchedulingPanel";
+import AssistantPanel from "@/components/layout/AssistantPanel";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
 import { SessionProvider } from "./SessionProvider";
 import { NAV, ROLE_LABELS, activeItem, pageTitle, type NavGroup } from "./nav";
@@ -246,7 +246,7 @@ export function DashboardShell({ user, children }: { user: SessionUser; children
               </ol>
             </nav>
             <div className="ml-auto flex items-center gap-1">
-              {user.role === "patient" && <AISchedulingPanel />}
+              <AssistantPanel />
               {(user.role === "patient" || user.role === "doctor") && <NotificationBell />}
               <Button variant="ghost" size="icon" asChild>
                 <Link href="/dashboard/settings" aria-label="Settings">

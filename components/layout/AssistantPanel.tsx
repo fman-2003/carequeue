@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { logVoiceTiming, startTimer } from "@/lib/utils/voiceMetrics";
 import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
 import { streamChat } from "@/lib/hooks/chatStream";
-import { CHAT_TEXT } from "@/lib/i18n/chat";
+import { CHAT_TEXT, greetingFor } from "@/lib/i18n/chat";
 import { cn } from "@/lib/utils";
 import type { Language } from "@/lib/constants";
 import type { ChatSuggestion } from "@/lib/services/chat.service";
@@ -29,13 +29,14 @@ const GREETING_ID = 0;
 const DRAFT_ID = -1;
 
 /**
- * Tunji, the patient's booking assistant, in a side sheet opened from the top bar.
+ * Tunji, the assistant for every role, in a side sheet opened from the top bar.
  * Replies stream in from /api/chat; the conversation is kept on the server,
- * so this only holds what is on screen. Suggested slots book in one tap.
+ * so this only holds what is on screen. What Tunji may do for each role is
+ * decided on the server. For patients, suggested slots book in one tap.
  * Voice: in English, the mic types what you say. Replies are text only.
  */
-export default function AISchedulingPanel() {
-  const { id: userId, clinicId } = useSession();
+export default function AssistantPanel() {
+  const { id: userId, clinicId, role } = useSession();
   const { mutate: refresh } = useSWRConfig();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -89,9 +90,6 @@ export default function AISchedulingPanel() {
 
     setSuggestions([]);
     add({ role: "user", content: userMessage, lang: language });
-
-    // A UI hint only: the server checks the clinic itself.
-    if (!clinicId) return say(t.noClinic);
 
     setLoading(true);
     const controller = new AbortController();
@@ -164,7 +162,7 @@ export default function AISchedulingPanel() {
     api("/api/chat", { method: "DELETE" }).catch(() => {});
   }
 
-  const shown: Message[] = [{ id: GREETING_ID, role: "assistant", content: t.greeting, lang: language }, ...messages];
+  const shown: Message[] = [{ id: GREETING_ID, role: "assistant", content: greetingFor(language, role), lang: language }, ...messages];
   if (draft) shown.push({ id: DRAFT_ID, role: "assistant", content: draft, lang: language });
 
   return (
@@ -210,6 +208,8 @@ export default function AISchedulingPanel() {
             </SheetClose>
           </div>
         </header>
+
+        <p className="border-b border-border bg-muted/50 px-4 py-2 text-xs text-muted-foreground">{t.aiNotice}</p>
 
         <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
           {shown.map((m) => (

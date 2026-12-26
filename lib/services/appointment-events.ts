@@ -1,9 +1,8 @@
 import { connectDB, type Id } from "@/lib/db";
 import User from "@/lib/models/User";
 import Clinic from "@/lib/models/Clinic";
-import ChatSession from "@/lib/models/ChatSession";
 import { NOTIFY_FIELDS, firstName, notifyUser, type Contact } from "@/lib/services/notification.service";
-import { formatDay, lagosToday } from "@/lib/utils/time";
+import { formatDay } from "@/lib/utils/time";
 import { removeFromWaitlist, triggerWaitlist } from "@/lib/services/waitlist.service";
 import type { AppointmentStatus } from "@/lib/constants";
 
@@ -63,8 +62,6 @@ export async function afterBooking(appt: AppointmentLike, highRisk: boolean) {
   // with the model; there is no hardcoded number here.
   if (highRisk) jobs.push(notifyUser(patient, "high_risk_check_in", values, untilStart));
 
-  // The patient's chat must not offer the slot they just took.
-  jobs.push(ChatSession.updateOne({ userId: String(appt.patientId), day: lagosToday() }, { $set: { slotSnapshot: null } }));
 
   await Promise.allSettled(jobs);
 }
