@@ -93,14 +93,14 @@ export const FLOW = {
     { id: "web", label: "Web" },
     { id: "whatsapp", label: "WhatsApp" },
     { id: "voice", label: "Voice note" },
-    { id: "assistant", label: "Assistant" },
+    { id: "assistant", label: "Tunji" },
     { id: "desk", label: "Doctor" },
     { id: "waitlist", label: "Waitlist" },
   ] as { id: ChannelId; label: string }[],
   stages: [
     {
       name: "Book",
-      note: "Patients pick a doctor and a free time on the web, or ask the assistant in English or Yorùbá, by text or voice.",
+      note: "Patients pick a doctor and a free time on the web, or ask Tunji, the CareQueue assistant, in English or Yorùbá.",
       from: ["web", "voice", "assistant"],
     },
     {
@@ -131,7 +131,7 @@ export const STATEMENT = {
  */
 export const WORD_ROWS = {
   home: ["Patients book ahead", "Doctors see their day", "Clinics fill gaps"],
-  product: ["Booking", "Reminders", "Waitlist", "Records", "Assistant"],
+  product: ["Booking", "Reminders", "Waitlist", "Records", "Tunji"],
 } as const;
 
 export const PRODUCT = {
@@ -159,7 +159,7 @@ export const PRODUCT = {
       {
         eyebrow: "Language",
         title: "English and Yorùbá",
-        body: "The assistant reads and replies in Yorùbá. Patients can speak instead of type, with voice notes of up to 30 seconds.",
+        body: "Tunji, the CareQueue assistant, reads and replies in Yorùbá. In English, patients can also speak instead of type, with voice notes of up to 30 seconds.",
       },
     ],
   },
@@ -188,7 +188,7 @@ export const PRODUCT = {
     items: [
       {
         name: "Book",
-        note: "A patient picks a doctor and a free time, or asks the assistant to find one.",
+        note: "A patient picks a doctor and a free time, or asks Tunji to find one.",
       },
       {
         name: "Confirm",
@@ -240,12 +240,12 @@ export const PRODUCT = {
       {
         topic: "Booking",
         q: "How do I book an appointment?",
-        a: "Create an account and choose your clinic. Then pick a doctor and a free time, or ask the assistant to find a slot for you.",
+        a: "Create an account and choose your clinic. Then pick a doctor and a free time, or ask Tunji, the CareQueue assistant, to find a slot for you.",
       },
       {
         topic: "Language",
         q: "Can I use CareQueue in Yorùbá?",
-        a: "Yes. Switch the assistant to Yorùbá and it reads and replies in Yorùbá. You can also send a voice note instead of typing.",
+        a: "Yes. Switch Tunji to Yorùbá and it reads and replies in Yorùbá. Voice notes work in English only, so in Yorùbá please type.",
       },
       {
         topic: "WhatsApp",

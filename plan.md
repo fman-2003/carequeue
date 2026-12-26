@@ -174,6 +174,7 @@ Prices: Haiku 5.5 costs $0.10 per million input tokens and $0.50 per million out
 - Optional: WhatsApp notification templates in Yoruba (`lib/notifications/templates.ts`).
 
 **5.4 Voice in Yoruba (voice notes to text only)**
+- **Cancelled (2026-12-26): Yoruba voice notes.** Spitch and `SPITCH_API_KEY` were removed. Voice notes are English only (Groq Whisper); the mic is hidden when the chat is in Yoruba. Yoruba text chat stays.
 - **Speech to text:** English stays on Groq Whisper. Yoruba uses **Spitch** (about $0.00042/s, so a 15-second clip costs about $0.006).
 - **Cancelled (2026-12-18): text to speech / live voice chat.** The assistant does not read replies aloud in any language. The `/api/voice/speak` route, Spitch TTS, the speaker button and the browser `speechSynthesis` code were removed. Replies are text only.
 - Extend `scripts/score-voice-clips.mjs` and `tests/fixtures/voice/` with Yoruba clips.

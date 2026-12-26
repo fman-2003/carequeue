@@ -12,13 +12,11 @@ interface Props {
   /** Stops a new recording from starting while a chat request is running. */
   disabled?: boolean;
   onTranscript: (text: string) => void;
-  /** The language the patient speaks in: "en" or "yo". */
-  language?: string;
 }
 
-/** The mic: records a voice note and types what was said into the chat box. */
-export default function VoiceControls({ active, disabled = false, onTranscript, language = "en" }: Props) {
-  const { status, error, start, stop, cancel } = useVoiceRecorder({ onTranscript, language });
+/** The mic: records an English voice note and types what was said into the chat box. */
+export default function VoiceControls({ active, disabled = false, onTranscript }: Props) {
+  const { status, error, start, stop, cancel } = useVoiceRecorder({ onTranscript });
 
   useEffect(() => {
     if (!active) cancel();

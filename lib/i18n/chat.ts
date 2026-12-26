@@ -11,11 +11,11 @@ const english = (ymd: string) =>
 
 export const CHAT_TEXT = {
   en: {
-    tab: "Assistant",
-    title: "Booking assistant",
-    subtitle: "Powered by Claude",
+    tab: "Tunji",
+    title: "Tunji",
+    subtitle: "Your CareQueue assistant",
     greeting:
-      'Hello! I can help you find a good time to see a doctor. Tell me what you need, for example: "A morning slot next week" or "Any time with my doctor on Friday".',
+      'Hello! I am Tunji. I can help you find a good time to see a doctor. Tell me what you need, for example: "A morning slot next week" or "Any time with my doctor on Friday".',
     placeholder: "Tell me what you need...",
     send: "Send",
     newChat: "New chat",
@@ -33,11 +33,11 @@ export const CHAT_TEXT = {
     language: "Reply language",
   },
   yo: {
-    tab: "Olùrànlọ́wọ́",
-    title: "Olùrànlọ́wọ́ àkókò dókítà",
-    subtitle: "Claude ló ń ṣiṣẹ́ rẹ̀",
+    tab: "Tunji",
+    title: "Tunji",
+    subtitle: "Olùrànlọ́wọ́ CareQueue yín",
     greeting:
-      'Ẹ n lẹ́ o! Mo lè ràn yín lọ́wọ́ láti wá àkókò tó dára láti rí dókítà. Ẹ sọ ohun tí ẹ fẹ́ fún mi, bí àpẹẹrẹ: "Àkókò òwúrọ̀ ní ọ̀sẹ̀ tó ń bọ̀" tàbí "Ìgbàkígbà pẹ̀lú dókítà mi ní ọjọ́ Ẹtì".',
+      'Ẹ n lẹ́ o! Èmi ni Tunji. Mo lè ràn yín lọ́wọ́ láti wá àkókò tó dára láti rí dókítà. Ẹ sọ ohun tí ẹ fẹ́ fún mi, bí àpẹẹrẹ: "Àkókò òwúrọ̀ ní ọ̀sẹ̀ tó ń bọ̀" tàbí "Ìgbàkígbà pẹ̀lú dókítà mi ní ọjọ́ Ẹtì".',
     placeholder: "Ẹ kọ ohun tí ẹ nílò...",
     send: "Fi ránṣẹ́",
     newChat: "Ìjíròrò tuntun",

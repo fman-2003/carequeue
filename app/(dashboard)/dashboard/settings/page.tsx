@@ -35,8 +35,8 @@ type Clinic = { _id: string; name: string; state?: string };
 
 const idOf = (v: Me["clinicId"]) => (v ? (typeof v === "string" ? v : v._id) : "");
 const LANGUAGE_OPTIONS: { value: Language; label: string; note: string }[] = [
-  { value: "en", label: "English", note: "The assistant replies in English." },
-  { value: "yo", label: "Yorùbá", note: "Olùrànlọ́wọ́ yóò dáhùn ní Yorùbá." },
+  { value: "en", label: "English", note: "Tunji replies in English." },
+  { value: "yo", label: "Yorùbá", note: "Tunji yóò dáhùn ní Yorùbá." },
 ];
 
 export default function SettingsPage() {
@@ -190,7 +190,7 @@ function LanguageCard({ current, onSaved }: { current: Language; onSaved: () => 
   }
 
   return (
-    <DataCard title="Language" description="For the booking assistant. You can also switch inside the chat.">
+    <DataCard title="Language" description="For Tunji, the CareQueue assistant. You can also switch inside the chat.">
       <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Language">
         {LANGUAGE_OPTIONS.map((o) => {
           const on = (saving ?? current) === o.value;

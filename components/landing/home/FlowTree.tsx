@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { AnimatePresence, motion, useInView, useReducedMotion, useScroll, useTransform } from "motion/react";
-import { Globe, ListOrdered, Mic, Stethoscope, type LucideIcon } from "lucide-react";
+import { Globe, ListOrdered, MessageCircle, Mic, Stethoscope, type LucideIcon } from "lucide-react";
 import { useMediaQuery } from "@/components/motion/useMediaQuery";
 import { FLOW, type ChannelId } from "@/components/landing/content";
 import { cn } from "@/lib/utils";
@@ -21,9 +21,9 @@ const PIN_QUERY = "(width >= 64rem) and (height >= 40rem) and (prefers-reduced-m
 /** The stage for a scroll progress of 0 to 1 through the pinned run. */
 const stageAt = (progress: number) => Math.min(COUNT - 1, Math.max(0, Math.floor(progress * COUNT)));
 
-/** Interface glyphs for the generic ways in; real brand marks for WhatsApp and the Claude assistant. */
-const GLYPHS: Partial<Record<ChannelId, LucideIcon>> = { web: Globe, voice: Mic, desk: Stethoscope, waitlist: ListOrdered };
-const MARKS: Partial<Record<ChannelId, string>> = { whatsapp: "/brand/whatsapp.svg", assistant: "/brand/claude.svg" };
+/** Interface glyphs for our own ways in (Tunji included); the real brand mark for WhatsApp. */
+const GLYPHS: Partial<Record<ChannelId, LucideIcon>> = { web: Globe, voice: Mic, assistant: MessageCircle, desk: Stethoscope, waitlist: ListOrdered };
+const MARKS: Partial<Record<ChannelId, string>> = { whatsapp: "/brand/whatsapp.svg" };
 
 /*
  * One curve per channel, from its column centre at the top (x = 50, 150 …

@@ -29,10 +29,10 @@ const GREETING_ID = 0;
 const DRAFT_ID = -1;
 
 /**
- * The patient's booking assistant, in a side sheet opened from the top bar.
+ * Tunji, the patient's booking assistant, in a side sheet opened from the top bar.
  * Replies stream in from /api/chat; the conversation is kept on the server,
  * so this only holds what is on screen. Suggested slots book in one tap.
- * Voice: the mic types what you say (English or Yoruba). Replies are text only.
+ * Voice: in English, the mic types what you say. Replies are text only.
  */
 export default function AISchedulingPanel() {
   const { id: userId, clinicId } = useSession();
@@ -283,7 +283,8 @@ export default function AISchedulingPanel() {
               <SendHorizontal />
             </Button>
           </div>
-          {VOICE_ENABLED && (
+          {/* Voice notes are English only; in Yoruba the patient types. */}
+          {VOICE_ENABLED && language === "en" && (
             <VoiceControls
               active={open}
               disabled={loading}
@@ -292,7 +293,6 @@ export default function AISchedulingPanel() {
                 expectedTranscriptRef.current = next.trim();
                 setInput(next);
               }}
-              language={language}
             />
           )}
           <p className="mt-2 hidden text-xs text-muted-foreground sm:block">{t.hint}</p>

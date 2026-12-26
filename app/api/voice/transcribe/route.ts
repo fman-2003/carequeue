@@ -10,7 +10,6 @@ import {
   VOICE_MAX_BYTES,
 } from "@/lib/security/fileValidation";
 import { transcribeAudio } from "@/lib/services/transcription.service";
-import { transcribeYoruba } from "@/lib/services/spitch.service";
 import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { handleServiceError } from "@/lib/security/errors";
 
@@ -58,11 +57,8 @@ export async function POST(req: NextRequest) {
     }
 
     const clip = await validateVoiceClip(formData.get("audio"));
-    // Yoruba goes to Spitch; anything else (English) to Groq Whisper.
-    const text =
-      formData.get("language") === "yo"
-        ? await transcribeYoruba(clip.buffer, clip.kind)
-        : await transcribeAudio(clip.buffer, clip.kind);
+    // English only: Yoruba voice notes were removed (Yoruba is text chat only).
+    const text = await transcribeAudio(clip.buffer, clip.kind);
 
     return NextResponse.json({ text });
   } catch (err) {

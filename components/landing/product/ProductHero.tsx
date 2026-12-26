@@ -60,12 +60,9 @@ export function ProductHero() {
   );
 }
 
-/** "Works with": the two outside services patients meet, with their real icons. */
+/** "Works with": the outside service patients meet, with its real icon. */
 export function WorksWith() {
-  const tools = [
-    { name: "WhatsApp", icon: "/brand/whatsapp.svg" },
-    { name: "Claude", icon: "/brand/claude.svg" },
-  ];
+  const tools = [{ name: "WhatsApp", icon: "/brand/whatsapp.svg" }];
   return (
     <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-center gap-x-10 gap-y-4 px-5 py-12">
       <p className="font-mono text-[13px] tracking-wide text-muted-foreground uppercase">{PRODUCT.worksWith}</p>
