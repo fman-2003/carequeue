@@ -11,7 +11,7 @@ export {};
 
 async function main() {
   if (!process.argv.includes("--yes")) {
-    console.log("This sends 6 messages to the paid API (about $0.01). Add --yes to run.");
+    console.log("This sends 8 messages to the paid API (about $0.01). Add --yes to run.");
     return;
   }
   const { connectDB } = await import("@/lib/db");
@@ -36,8 +36,10 @@ async function main() {
     ["patient", "Anything on Thursday afternoon instead?", "en"],
     ["patient", "Mo fẹ́ rí dókítà ní ọjọ́ Ajé tó ń bọ̀, ní òwúrọ̀", "yo"],
     ["patient", "How many patients does my clinic have?", "en"],
+    ["patient", "Bawo ni waitlist ṣe ń ṣiṣẹ́?", "yo"],
     ["doctor", "Who is on my list today?", "en"],
     ["admin", "How many patients moved to other clinics, and why?", "en"],
+    ["admin", "How do I add a new doctor to my clinic?", "en"],
   ];
   const ids = Object.values(viewers).map((v) => v.userId);
   await ChatSession.deleteMany({ userId: { $in: ids } });

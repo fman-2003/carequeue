@@ -4,6 +4,7 @@ import AgentAuditLog from "@/lib/models/AgentAuditLog";
 import Appointment from "@/lib/models/Appointment";
 import ChatSession, { CHAT_DAILY_LIMIT, CHAT_DAILY_TOKENS } from "@/lib/models/ChatSession";
 import ClinicTransfer from "@/lib/models/ClinicTransfer";
+import HelpChunk from "@/lib/models/HelpChunk";
 import MedicalProfile from "@/lib/models/MedicalProfile";
 import RecordAccessLog from "@/lib/models/RecordAccessLog";
 import Setting from "@/lib/models/Setting";
@@ -105,11 +106,12 @@ describe("the prompt", () => {
     expect(params.tools.every((t: { strict?: boolean }) => t.strict)).toBe(true);
   });
 
-  it("gives each role its own tools, with no overlap between patient and staff", () => {
+  it("gives each role its own tools; only the help search is shared", () => {
     const of = (role: "patient" | "doctor" | "admin") => apiToolsFor(role).map((t) => t.name);
-    expect(of("admin")).toEqual(["get_clinic_stats"]);
-    expect(of("doctor")).toEqual(["find_my_patient", "get_my_schedule", "get_my_stats", "get_patient_record"]);
-    expect(of("patient").some((name) => of("doctor").includes(name) || of("admin").includes(name))).toBe(false);
+    expect(of("admin")).toEqual(["get_clinic_stats", "search_help"]);
+    expect(of("doctor")).toEqual(["find_my_patient", "get_my_schedule", "get_my_stats", "get_patient_record", "search_help"]);
+    const shared = of("patient").filter((name) => of("doctor").includes(name) || of("admin").includes(name));
+    expect(shared).toEqual(["search_help"]);
   });
 
   it("keeps names on one line, so a name cannot fake a line of the prompt", async () => {
@@ -313,6 +315,28 @@ describe("admins", () => {
     );
     expect(toolResults(0).every((r) => r.is_error)).toBe(true);
     expect(await AgentAuditLog.countDocuments({ role: "admin", outcome: "denied" })).toBe(2);
+  });
+});
+
+describe("help search", () => {
+  it("answers from the help library, and only with sections for the user's role", async () => {
+    await HelpChunk.insertMany([
+      { _id: "t#cancel", source: "t", title: "Cancel", text: "Cancel a booking\nOpen Appointments and tap Cancel on the booking.", audience: "patient", hash: "1" },
+      { _id: "t#invite", source: "t", title: "Invite", text: "Invite a doctor\nAdmins make a one-time invite code for a new doctor.", audience: "admin", hash: "2" },
+      { _id: "t#tunji", source: "t", title: "Tunji", text: "What is Tunji\nTunji is the CareQueue assistant. It can cancel nothing itself.", audience: "all", hash: "3" },
+    ]);
+    // The test database has no vector index, so this also checks the word-match fallback.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await ask(world.patients[0], "How do I cancel?", { tools: [{ name: "search_help", input: { question: "cancel a booking or invite a doctor" } }] }, { text: ["ok"] });
+    const found = toolResults(0)[0].content;
+    expect(found).toContain("tap Cancel");
+    expect(found).not.toContain("invite code");
+    expect(await AgentAuditLog.countDocuments({ tool: "search_help", outcome: "ok" })).toBe(1);
+
+    model.stream.mockReset();
+    await ask(world.adminA, "How do I add a doctor?", { tools: [{ name: "search_help", input: { question: "invite a doctor" } }] }, { text: ["ok"] });
+    expect(toolResults(0)[0].content).toContain("invite code");
+    await HelpChunk.deleteMany({});
   });
 });
 

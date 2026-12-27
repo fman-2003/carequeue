@@ -7,11 +7,12 @@ import { toApiTool, ToolError, type AgentTool, type ToolContext } from "./tool";
 import { PATIENT_TOOLS } from "./tools/patient";
 import { DOCTOR_TOOLS } from "./tools/doctor";
 import { ADMIN_TOOLS } from "./tools/admin";
+import { HELP_TOOLS } from "./tools/help";
 
 /** A tool result longer than this is cut; no tool should come near it. */
 const MAX_RESULT_CHARS = 8000;
 
-const ALL_TOOLS: AgentTool[] = [...PATIENT_TOOLS, ...DOCTOR_TOOLS, ...ADMIN_TOOLS] as AgentTool[];
+const ALL_TOOLS: AgentTool[] = [...PATIENT_TOOLS, ...DOCTOR_TOOLS, ...ADMIN_TOOLS, ...HELP_TOOLS] as AgentTool[];
 
 /**
  * Each role sees only its own tools. A patient's request never even
