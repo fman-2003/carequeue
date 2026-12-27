@@ -92,3 +92,11 @@ export function toApiTool(tool: AgentTool): Anthropic.Tool {
 
 /** True when the value is a real ObjectId (or its hex text), never an object like {$ne: null}. */
 export const isId = (value: unknown): value is string | mongoose.Types.ObjectId => mongoose.isObjectIdOrHexString(value);
+
+/**
+ * What an offer_ tool returns. Nothing has happened yet: the marker becomes
+ * a button, and only the user's tap runs the action, through the same API
+ * route (and checks) as the dashboard.
+ */
+export const buttonReady = (ref: string) =>
+  `Button ready: [[${ref}]]. Put this marker on its own line in your reply and tell the user to tap the button to confirm. Nothing has been done yet.`;

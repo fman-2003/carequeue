@@ -48,6 +48,7 @@ export async function seedTwoClinics() {
     clinicA: { id: id(clinicA), hours: CLINIC_HOURS },
     clinicB: { id: id(clinicB), hours: CLINIC_HOURS },
     adminA: { userId: id(adminA), role: "admin", clinicId: id(clinicA) },
+    adminB: { userId: id(adminB), role: "admin", clinicId: id(clinicB) },
     doctorA1: { userId: id(doctorA1), role: "doctor", clinicId: id(clinicA) },
     doctorA2: { userId: id(doctorA2), role: "doctor", clinicId: id(clinicA) },
     doctorB1: { userId: id(doctorB1), role: "doctor", clinicId: id(clinicB) },

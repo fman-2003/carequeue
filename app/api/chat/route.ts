@@ -13,7 +13,7 @@ export const maxDuration = 60;
  * Tunji, for every role. What each role may do is decided by its tools
  * (lib/ai/agent/registry.ts), not here.
  * Streams the reply as newline-delimited JSON: {"type":"text","text":"..."}
- * pieces, then one {"type":"done","suggestions":[...]} (or "error").
+ * pieces, then one {"type":"done","actions":[...]} (or "error").
  */
 export async function POST(req: NextRequest) {
   const originError = assertSameOrigin(req);

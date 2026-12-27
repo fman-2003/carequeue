@@ -1,13 +1,14 @@
 /**
- * The model marks each slot it suggests with its id, like "08:30 [[S14]]".
- * This filter takes the reply piece by piece as it streams, removes the
- * markers from the text the patient sees, and collects the ids so the
- * server can turn them into Book buttons.
+ * The model marks each slot it suggests with its id, like "08:30 [[S14]]",
+ * and each action it offers like "[[X5]]". This filter takes the reply
+ * piece by piece as it streams, removes the markers from the text the
+ * user sees, and collects the ids so the server can turn them into
+ * buttons (Book, Join waitlist, Confirm...).
  *
  * A marker can be split across two pieces ("[[S1" then "4]]"), so text
  * that might be the start of one is held back until it is complete.
  */
-const ID = /^S\d+$/; // any "S<number>"; ids the server does not know are dropped later
+const ID = /^[SX]\d+$/; // any "S<number>" or "X<number>"; ids the server does not know are dropped later
 const MAX_MARKER = 14; // longer than any real id, e.g. "[[S123456]]"
 const SPACES_AT_END = /[ \t]+$/;
 /** Spaces and a lone "[" at the end, which may come just before an id. */

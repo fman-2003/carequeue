@@ -11,6 +11,7 @@ import Clinic from "@/lib/models/Clinic";
 import User from "@/lib/models/User";
 import { anthropic, Anthropic, CHAT_MODEL, thinkingOff } from "@/lib/ai/anthropic";
 import { RefBook } from "@/lib/ai/agent/refs";
+import { buildActions, type ChatAction } from "@/lib/ai/agent/actions";
 import { apiToolsFor, runTool } from "@/lib/ai/agent/registry";
 import { contextBlock, systemRules } from "@/lib/ai/agent/prompt";
 import { isTunjiEnabled } from "@/lib/ai/agent/killSwitch";
@@ -23,14 +24,11 @@ import { createMarkerFilter } from "./chat/markers";
 /** Tool rounds in one message. After this the model must answer with what it has. */
 export const MAX_TOOL_ROUNDS = 5;
 const MAX_REPLY_TOKENS = 1000;
-const MAX_SUGGESTIONS = 3;
-
-export type ChatSuggestion = { doctorId: string; doctorName: string; date: string; timeSlot: string };
 
 /** What the browser receives, one JSON object per line. */
 export type ChatEvent =
   | { type: "text"; text: string }
-  | { type: "done"; suggestions: ChatSuggestion[] }
+  | { type: "done"; actions: ChatAction[] }
   | { type: "error"; message: string };
 
 /** Who is asking, from the session token. Checked again against the database. */
@@ -223,8 +221,7 @@ export async function* streamChatReply(turn: ChatTurn, signal?: AbortSignal): As
     if (rest) yield show(rest);
 
     await saveTurn(turn, shown, usage);
-    const suggestions = turn.user.role === "patient" ? await toSuggestions(filter.ids, turn.refs) : [];
-    yield { type: "done", suggestions };
+    yield { type: "done", actions: await buildActions(filter.ids, turn.refs, turn.user) };
   } catch (err) {
     if (err instanceof Anthropic.APIUserAbortError) return; // the user closed the chat
     console.error("[chat]", err instanceof Error ? err.name : "unknown");
@@ -241,27 +238,6 @@ function addUsage(total: Usage, usage: Anthropic.Usage) {
   total.output += usage.output_tokens;
   total.cacheRead += usage.cache_read_input_tokens ?? 0;
   total.cacheWrite += usage.cache_creation_input_tokens ?? 0;
-}
-
-/** The slot refs the model wrote, turned into bookable slots. Unknown refs are dropped. */
-async function toSuggestions(ids: string[], refs: RefBook): Promise<ChatSuggestion[]> {
-  const picked = ids
-    .map((id) => refs.get(id, "slot"))
-    .filter((slot) => slot?.doctorId && slot.date && slot.timeSlot)
-    .slice(0, MAX_SUGGESTIONS);
-  if (!picked.length) return [];
-
-  const doctors = await User.find({ _id: { $in: picked.map((s) => s!.doctorId) }, role: "doctor" })
-    .select("name")
-    .lean<{ _id: mongoose.Types.ObjectId; name: string }[]>();
-  const names = new Map(doctors.map((d) => [String(d._id), d.name]));
-
-  return picked.map((slot) => ({
-    doctorId: String(slot!.doctorId),
-    doctorName: names.get(String(slot!.doctorId)) ?? "Doctor",
-    date: slot!.date!,
-    timeSlot: slot!.timeSlot!,
-  }));
 }
 
 /**

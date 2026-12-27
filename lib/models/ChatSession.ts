@@ -1,5 +1,5 @@
 import mongoose, { Schema, Document } from "mongoose";
-import { LANGUAGES, ROLES, type Language, type UserRole } from "@/lib/constants";
+import { ACTION_KINDS, LANGUAGES, ROLES, type ActionKind, type Language, type UserRole } from "@/lib/constants";
 
 /** How many messages are kept and sent back to the model. */
 export const CHAT_HISTORY_LIMIT = 12;
@@ -17,7 +17,7 @@ export interface IChatMessage {
   createdAt: Date;
 }
 
-export const REF_KINDS = ["slot", "patient", "appointment"] as const;
+export const REF_KINDS = ["slot", "patient", "appointment", "request", "invite", "action"] as const;
 export type RefKind = (typeof REF_KINDS)[number];
 
 /**
@@ -28,12 +28,17 @@ export type RefKind = (typeof REF_KINDS)[number];
 export interface IChatRef {
   ref: string;
   kind: RefKind;
-  /** The patient or appointment id. */
+  /** The record's id: a patient, appointment, doctor request or invite code. For an action: what it acts on. */
   id?: mongoose.Types.ObjectId;
   /** Slots only. */
   doctorId?: mongoose.Types.ObjectId;
   date?: string; // YYYY-MM-DD
   timeSlot?: string;
+  /** Slots a doctor finds for one of their patients. */
+  patientId?: mongoose.Types.ObjectId;
+  /** Actions only: what the button does, and a decline reason. */
+  action?: ActionKind;
+  reason?: string;
 }
 
 /**
@@ -89,6 +94,9 @@ const ChatSessionSchema = new Schema<IChatSession>(
         doctorId: { type: Schema.Types.ObjectId, ref: "User" },
         date: { type: String },
         timeSlot: { type: String },
+        patientId: { type: Schema.Types.ObjectId, ref: "User" },
+        action: { type: String, enum: ACTION_KINDS },
+        reason: { type: String, maxlength: 40 },
       },
     ],
     refSeq: { type: Number, default: 0 },

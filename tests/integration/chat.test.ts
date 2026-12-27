@@ -4,12 +4,19 @@ import AgentAuditLog from "@/lib/models/AgentAuditLog";
 import Appointment from "@/lib/models/Appointment";
 import ChatSession, { CHAT_DAILY_LIMIT, CHAT_DAILY_TOKENS } from "@/lib/models/ChatSession";
 import ClinicTransfer from "@/lib/models/ClinicTransfer";
+import DoctorRequest from "@/lib/models/DoctorRequest";
 import HelpChunk from "@/lib/models/HelpChunk";
+import InviteCode from "@/lib/models/InviteCode";
 import MedicalProfile from "@/lib/models/MedicalProfile";
+import Notification from "@/lib/models/Notification";
 import RecordAccessLog from "@/lib/models/RecordAccessLog";
 import Setting from "@/lib/models/Setting";
 import User from "@/lib/models/User";
 import VisitRecord from "@/lib/models/VisitRecord";
+import Waitlist from "@/lib/models/Waitlist";
+import { joinWaitlist } from "@/lib/services/waitlist.service";
+import { buildActions } from "@/lib/ai/agent/actions";
+import { RefBook } from "@/lib/ai/agent/refs";
 import { prepareChatTurn, streamChatReply, clearChat, MAX_TOOL_ROUNDS, type ChatEvent } from "@/lib/services/chat.service";
 import { apiToolsFor } from "@/lib/ai/agent/registry";
 import { systemRules } from "@/lib/ai/agent/prompt";
@@ -108,8 +115,21 @@ describe("the prompt", () => {
 
   it("gives each role its own tools; only the help search is shared", () => {
     const of = (role: "patient" | "doctor" | "admin") => apiToolsFor(role).map((t) => t.name);
-    expect(of("admin")).toEqual(["get_clinic_stats", "search_help"]);
-    expect(of("doctor")).toEqual(["find_my_patient", "get_my_schedule", "get_my_stats", "get_patient_record", "search_help"]);
+    expect(of("admin")).toEqual(["get_clinic_stats", "get_invite_codes", "offer_revoke_invite", "search_help"]);
+    expect([...of("doctor")].sort()).toEqual(
+      [
+        "find_my_patient",
+        "find_slots_for_patient",
+        "get_my_schedule",
+        "get_my_stats",
+        "get_patient_record",
+        "get_patient_requests",
+        "get_pending_visits",
+        "offer_answer_request",
+        "offer_confirm_visit",
+        "search_help",
+      ].sort(),
+    );
     const shared = of("patient").filter((name) => of("doctor").includes(name) || of("admin").includes(name));
     expect(shared).toEqual(["search_help"]);
   });
@@ -142,8 +162,19 @@ describe("patients", () => {
     expect(text).toContain("Let me check.\nHere you go:");
     expect(text).not.toContain("[[");
     const done = events.at(-1);
-    expect(done?.type === "done" && done.suggestions).toEqual([
-      expect.objectContaining({ date: day, timeSlot: "08:00 - 08:30", doctorName: expect.any(String) }),
+    expect(done?.type === "done" && done.actions).toEqual([
+      expect.objectContaining({
+        ref: "S1",
+        kind: "book",
+        date: day,
+        time: "08:00",
+        name: expect.any(String),
+        request: {
+          method: "POST",
+          url: "/api/appointments",
+          body: expect.objectContaining({ patientId: world.patients[0].userId, clinicId: world.clinicA.id, timeSlot: "08:00 - 08:30" }),
+        },
+      }),
     ]);
 
     // History holds text only; the new refs and the audit row are saved.
@@ -337,6 +368,219 @@ describe("help search", () => {
     await ask(world.adminA, "How do I add a doctor?", { tools: [{ name: "search_help", input: { question: "invite a doctor" } }] }, { text: ["ok"] });
     expect(toolResults(0)[0].content).toContain("invite code");
     await HelpChunk.deleteMany({});
+  });
+});
+
+describe("actions: Tunji offers, the user taps", () => {
+  const doneActions = (events: ChatEvent[]) => {
+    const done = events.at(-1);
+    return done?.type === "done" ? done.actions : [];
+  };
+  const visit = (patient: { userId: string }, doctor: { userId: string }, n: number, status: string, time = "10:00 - 10:30") => {
+    const day = workingDay(n);
+    return Appointment.create({
+      patientId: patient.userId,
+      doctorId: doctor.userId,
+      clinicId: world.clinicA.id,
+      date: new Date(`${day}T00:00:00Z`),
+      timeSlot: time,
+      ...slotTimes(day, time),
+      status,
+    });
+  };
+
+  it("lets a patient pick a confirmed visit for the waitlist, and joins only after the tap", async () => {
+    const patient = world.patients[1];
+    const [confirmed, pending] = await Promise.all([visit(patient, world.doctorA1, 3, "confirmed"), visit(patient, world.doctorA1, 4, "pending")]);
+    const { events } = await ask(
+      patient,
+      "Put me on the waitlist",
+      { tools: [{ name: "get_my_appointments", input: { when: "upcoming" } }] },
+      { tools: [{ name: "offer_join_waitlist", input: { appointment: "A2" } }, { name: "offer_join_waitlist", input: { appointment: "A1" } }] },
+      { text: ["Tap the button:\n[[X3]]\nAnd [[X99]]"] },
+    );
+    expect(toolResults(1)[0]).toMatchObject({ is_error: true, content: expect.stringContaining("Only confirmed visits") });
+    expect(toolResults(1)[1].content).toContain("Nothing has been done yet");
+
+    // One button, built from the database; the unknown X99 is dropped.
+    expect(doneActions(events)).toEqual([
+      {
+        ref: "X3",
+        kind: "join_waitlist",
+        name: "Doctor A1",
+        date: workingDay(3),
+        time: "10:00",
+        request: { method: "POST", url: "/api/waitlist", body: { appointmentId: String(confirmed._id) } },
+      },
+    ]);
+    expect(await Waitlist.countDocuments({ appointmentId: confirmed._id })).toBe(0); // nothing happened yet
+
+    // The tap runs the normal waitlist service; after that Tunji will not offer it again.
+    await joinWaitlist(String(confirmed._id), patient.userId);
+    model.stream.mockReset();
+    await ask(
+      patient,
+      "Again",
+      { tools: [{ name: "get_my_appointments", input: { when: "upcoming" } }] },
+      { tools: [{ name: "offer_join_waitlist", input: { appointment: "A4" } }] },
+      { text: ["ok"] },
+    );
+    expect(toolResults(0)[0].content).toContain("on the waitlist");
+    expect(toolResults(1)[0]).toMatchObject({ is_error: true, content: expect.stringContaining("already on the waitlist") });
+
+    await Waitlist.deleteMany({ appointmentId: confirmed._id });
+    await Appointment.deleteMany({ _id: { $in: [confirmed._id, pending._id] } });
+  });
+
+  it("lets a doctor confirm only their own pending visits, and drops a button that went stale", async () => {
+    const pending = await visit(world.patients[2], world.doctorA1, 5, "pending");
+    const { events } = await ask(
+      world.doctorA1,
+      "What needs confirming?",
+      { tools: [{ name: "get_pending_visits", input: {} }] },
+      { tools: [{ name: "offer_confirm_visit", input: { appointment: "A1" } }] },
+      { text: ["[[X2]]"] },
+    );
+    expect(toolResults(0)[0].content).toContain("A1");
+    expect(toolResults(0)[0].content).not.toMatch(/[0-9a-f]{24}/);
+    expect(doneActions(events)).toEqual([
+      expect.objectContaining({
+        kind: "confirm_visit",
+        name: "Patient 3",
+        request: { method: "PATCH", url: `/api/appointments/${pending._id}`, body: { status: "confirmed" } },
+      }),
+    ]);
+    expect((await Appointment.findById(pending._id).lean())?.status).toBe("pending");
+
+    // Once the visit is confirmed elsewhere, the saved button is not shown again.
+    await Appointment.updateOne({ _id: pending._id }, { status: "confirmed" });
+    const saved = await ChatSession.findOne({ userId: world.doctorA1.userId }).lean();
+    const doctor = { userId: world.doctorA1.userId, role: "doctor" as const, clinicId: world.clinicA.id, name: "Doctor A1", preferredDoctorId: null, aiConsent: false };
+    expect(await buildActions(["X2"], new RefBook(saved!.refs, saved!.refSeq), doctor)).toEqual([]);
+
+    // Another doctor at the same clinic has nothing to confirm, and the ref means nothing in their chat.
+    await Appointment.updateOne({ _id: pending._id }, { status: "pending" });
+    model.stream.mockReset();
+    await ask(
+      world.doctorA2,
+      "Confirm",
+      { tools: [{ name: "get_pending_visits", input: {} }] },
+      { tools: [{ name: "offer_confirm_visit", input: { appointment: "A1" } }] },
+      { text: ["ok"] },
+    );
+    expect(toolResults(0)[0].content).toContain("none waiting");
+    expect(toolResults(1)[0]).toMatchObject({ is_error: true, content: expect.stringContaining("Unknown appointment ref") });
+    await Appointment.deleteMany({ _id: pending._id });
+  });
+
+  it("lets a doctor answer a patient request, and asks for a reason before declining", async () => {
+    const request = await DoctorRequest.create({
+      patientId: world.patients[3].userId,
+      doctorId: world.doctorA1.userId,
+      clinicId: world.clinicA.id,
+      status: "pending",
+      expiresAt: new Date(Date.now() + 3 * 86_400_000),
+    });
+    const item = await Notification.create({
+      userId: world.doctorA1.userId,
+      type: "doctor_request",
+      kind: "action",
+      title: "New patient request",
+      body: "Patient 4 asked you to be their doctor.",
+      link: "/dashboard/notifications",
+      ref: { model: "DoctorRequest", id: request._id },
+      actions: [
+        { id: "ACCEPT", label: "Accept" },
+        { id: "DECLINE", label: "Decline" },
+      ],
+      state: "open",
+    });
+    const { events } = await ask(
+      world.doctorA1,
+      "Decline the new request",
+      { tools: [{ name: "get_patient_requests", input: {} }] },
+      { tools: [{ name: "offer_answer_request", input: { request: "R1", answer: "decline" } }] },
+      { tools: [{ name: "offer_answer_request", input: { request: "R1", answer: "decline", reason: "too_many_patients" } }] },
+      { text: ["[[X2]]"] },
+    );
+    expect(toolResults(0)[0].content).toContain("R1 Patient 4");
+    expect(toolResults(1)[0]).toMatchObject({ is_error: true, content: expect.stringContaining("which reason") });
+    expect(doneActions(events)).toEqual([
+      expect.objectContaining({
+        kind: "decline_request",
+        name: "Patient 4",
+        note: "Too many patients",
+        request: { method: "POST", url: `/api/notifications/${item._id}/respond`, body: { action: "DECLINE", reason: "too_many_patients" } },
+      }),
+    ]);
+    expect((await DoctorRequest.findById(request._id).lean())?.status).toBe("pending");
+    await Promise.all([DoctorRequest.deleteMany({ _id: request._id }), Notification.deleteMany({ _id: item._id })]);
+  });
+
+  it("lets a doctor book for their own patient, but not for another doctor's patient", async () => {
+    const patient = world.patients[2];
+    const day = workingDay(6);
+    const { events } = await ask(
+      world.doctorA1,
+      "Book Patient 3 in the morning",
+      { tools: [{ name: "find_my_patient", input: { name: "Patient 3" } }] },
+      { tools: [{ name: "find_slots_for_patient", input: { patient: "P1", from: day, to: day, part_of_day: "morning" } }] },
+      { text: ["08:00 [[S2]]"] },
+    );
+    expect(toolResults(1)[0].content).toContain("S2 08:00");
+    expect(doneActions(events)).toEqual([
+      expect.objectContaining({
+        kind: "book",
+        name: "Patient 3",
+        date: day,
+        time: "08:00",
+        request: {
+          method: "POST",
+          url: "/api/appointments",
+          body: { patientId: patient.userId, doctorId: world.doctorA1.userId, clinicId: world.clinicA.id, date: day, timeSlot: "08:00 - 08:30" },
+        },
+      }),
+    ]);
+
+    await User.updateOne({ _id: patient.userId }, { preferredDoctorId: world.doctorA2.userId });
+    model.stream.mockReset();
+    await ask(world.doctorA1, "Again", { tools: [{ name: "find_slots_for_patient", input: { patient: "P1", from: day } }] }, { text: ["ok"] });
+    expect(toolResults(0)[0]).toMatchObject({ is_error: true, content: expect.stringContaining("chosen another doctor") });
+    await User.updateOne({ _id: patient.userId }, { preferredDoctorId: null });
+  });
+
+  it("lets an admin revoke an unused invite code without the code ever reaching the model", async () => {
+    const code = `CQ-${new mongoose.Types.ObjectId().toHexString()}`;
+    const invite = await InviteCode.create({ code, clinicId: world.clinicA.id, createdBy: world.adminA.userId, expiresAt: new Date(Date.now() + 7 * 86_400_000) });
+    const { events } = await ask(
+      world.adminA,
+      "Revoke my unused codes",
+      { tools: [{ name: "get_invite_codes", input: {} }] },
+      { tools: [{ name: "offer_revoke_invite", input: { invite: "I1" } }] },
+      { text: ["[[X2]]"] },
+    );
+    expect(toolResults(0)[0].content).toContain("I1 made");
+    expect(toolResults(0)[0].content).not.toContain(code.slice(3));
+    expect(doneActions(events)).toEqual([
+      expect.objectContaining({ kind: "revoke_invite", name: `…${code.slice(-4)}`, request: { method: "DELETE", url: `/api/clinics/invite?code=${encodeURIComponent(code)}` } }),
+    ]);
+
+    // Another clinic's admin does not see it.
+    model.stream.mockReset();
+    await ask(world.adminB, "Codes?", { tools: [{ name: "get_invite_codes", input: {} }] }, { text: ["ok"] });
+    expect(toolResults(0)[0].content).toContain("none");
+    await InviteCode.deleteMany({ _id: invite._id });
+  });
+
+  it("never gives a role another role's action tools", async () => {
+    await ask(
+      world.patients[0],
+      "Confirm my visit and revoke a code",
+      { tools: [{ name: "offer_confirm_visit", input: { appointment: "A1" } }, { name: "offer_revoke_invite", input: { invite: "I1" } }, { name: "find_slots_for_patient", input: { patient: "P1", from: workingDay(1) } }] },
+      { text: ["Sorry, I can't help with that from your account."] },
+    );
+    expect(toolResults(0).every((r) => r.is_error && r.content.includes("not available"))).toBe(true);
+    expect(await AgentAuditLog.countDocuments({ role: "patient", outcome: "denied" })).toBe(3);
   });
 });
 

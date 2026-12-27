@@ -7,7 +7,7 @@ audience: all
 Tunji is the AI assistant inside CareQueue. Patients, doctors and clinic admins can all chat with it from the Tunji panel in the dashboard. It answers from live CareQueue data and from this help library. Tunji is an AI, not a person, and it can make mistakes, so check anything important in the app or with your clinic.
 
 ## What can Tunji do?
-For patients: find free slots and show Book buttons, list your appointments and waitlist places, and summarise your own health record if you allow it. For doctors: show your day, your numbers, and summaries of your own patients' records. For clinic admins: give the clinic's numbers, such as bookings, no-show rate and how many patients joined or left. Tunji only does what your role allows. It cannot book, cancel or change anything by itself; you tap the button.
+For patients: find free slots, add a confirmed visit to the waitlist, list your appointments and waitlist places, and summarise your own health record if you allow it. For doctors: show your day and your numbers, summarise your own patients' records, confirm pending visits, answer patient requests, and book visits for your patients. For clinic admins: give the clinic's numbers, and revoke unused invite codes. Tunji only does what your role allows, and it never acts by itself: it shows a button, and nothing happens until you tap it. Tunji cannot cancel visits.
 
 ## Is Tunji a doctor?
 No. Tunji never diagnoses, prescribes or changes a medicine or a dose. Only a licensed clinician makes those decisions. In an emergency, such as chest pain, trouble breathing or heavy bleeding, go to the nearest hospital emergency unit or call 112.

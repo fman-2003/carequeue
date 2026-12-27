@@ -11,6 +11,13 @@ export type UserRole = (typeof ROLES)[number];
 export const LANGUAGES = ["en", "yo"] as const;
 export type Language = (typeof LANGUAGES)[number];
 
+/**
+ * What a Tunji button can do. Tunji only offers; the user taps the button,
+ * and the normal API route for that action runs with all its checks.
+ */
+export const ACTION_KINDS = ["book", "join_waitlist", "confirm_visit", "accept_request", "decline_request", "revoke_invite"] as const;
+export type ActionKind = (typeof ACTION_KINDS)[number];
+
 /** How long a password reset link works. */
 export const RESET_LINK_MINUTES = 30;
 

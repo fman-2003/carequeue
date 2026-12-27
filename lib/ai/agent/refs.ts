@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import type { IChatRef, RefKind } from "@/lib/models/ChatSession";
 
-const PREFIX: Record<RefKind, string> = { slot: "S", patient: "P", appointment: "A" };
+const PREFIX: Record<RefKind, string> = { slot: "S", patient: "P", appointment: "A", request: "R", invite: "I", action: "X" };
 
 export type RefData = Omit<IChatRef, "ref" | "kind">;
 
@@ -44,8 +44,8 @@ export class RefBook {
     return null;
   }
 
-  /** The id behind a patient or appointment ref, as text, or null. */
-  idOf(ref: string, kind: "patient" | "appointment"): string | null {
+  /** The id behind a ref, as text, or null. */
+  idOf(ref: string, kind: RefKind): string | null {
     const id = this.get(ref, kind)?.id;
     return id && mongoose.isObjectIdOrHexString(id) ? String(id) : null;
   }

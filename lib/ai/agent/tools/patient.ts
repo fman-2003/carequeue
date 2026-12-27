@@ -5,24 +5,18 @@ import Appointment from "@/lib/models/Appointment";
 import Clinic from "@/lib/models/Clinic";
 import DoctorRequest from "@/lib/models/DoctorRequest";
 import User from "@/lib/models/User";
+import Waitlist from "@/lib/models/Waitlist";
 import { getWaitlist } from "@/lib/services/waitlist.service";
-import { getFreeSlots, MAX_DAYS_AHEAD } from "@/lib/utils/generateSlots";
-import { describeHours, type ClinicHours, type DoctorSchedule } from "@/lib/utils/schedule";
-import { addDays, lagosToday } from "@/lib/utils/time";
-import { defineTool, ToolError, ymd } from "../tool";
+import { describeHours } from "@/lib/utils/schedule";
+import { buttonReady, defineTool, ToolError } from "../tool";
 import { nameOf, shortDay, startTime, ymdOf } from "../format";
 import { readRecord, recordPart } from "./records";
+import { listFreeSlots, slotSearch, type ClinicRow, type DoctorRow } from "./slots";
 
 const PATIENT = ["patient"] as const;
-/** Days one search may cover, and the most slots it returns. */
-const SEARCH_DAYS = 14;
-const MAX_SLOTS = 24;
-/** Per doctor per day, so one busy doctor does not fill the whole list. */
-const MAX_PER_DOCTOR_DAY = 4;
 const NO_CLINIC = "The patient has not chosen a clinic yet. They can choose one in Settings.";
-
-type ClinicRow = ClinicHours & { name: string; isActive: boolean };
-type DoctorRow = { _id: mongoose.Types.ObjectId; name: string; schedule?: DoctorSchedule | null };
+/** Waitlist entries that still hold a place. */
+const OPEN_WAITLIST = ["waiting", "notified"];
 
 export const findFreeSlots = defineTool({
   name: "find_free_slots",
@@ -30,21 +24,10 @@ export const findFreeSlots = defineTool({
     "Find free appointment slots at the patient's own clinic. Call this whenever the patient wants to book or asks when a doctor is free. " +
     "Returns slots with refs like S14; to suggest a slot, write its ref in double square brackets, e.g. [[S14]].",
   roles: PATIENT,
-  input: z.object({
-    from: ymd.describe("First day to search, YYYY-MM-DD"),
-    to: ymd.optional().describe("Last day to search, YYYY-MM-DD. At most 14 days after `from`. Leave out for one week."),
-    part_of_day: z.enum(["morning", "afternoon", "any"]).optional().describe("Morning is before 12:00"),
-  }),
+  input: z.object(slotSearch),
   async run(input, { user, refs }) {
     if (!user.clinicId) throw new ToolError(NO_CLINIC);
     await connectDB();
-
-    const today = lagosToday();
-    const lastBookable = addDays(today, MAX_DAYS_AHEAD);
-    const from = input.from < today ? today : input.from;
-    const to = [input.to ?? addDays(from, 6), addDays(from, SEARCH_DAYS - 1), lastBookable].sort()[0];
-    if (from > lastBookable) throw new ToolError(`Bookings open at most ${MAX_DAYS_AHEAD} days ahead, up to ${lastBookable}.`);
-    if (to < from) throw new ToolError("The last day is before the first day.");
 
     const [clinic, doctors, paused] = await Promise.all([
       Clinic.findById(user.clinicId).select("name openingTime closingTime slotDurationMinutes workingDays isActive").lean<ClinicRow>(),
@@ -59,35 +42,10 @@ export const findFreeSlots = defineTool({
 
     // A patient with a preferred doctor books only with that doctor.
     const preferred = doctors.find((d) => String(d._id) === user.preferredDoctorId);
-    const listed = preferred ? [preferred] : doctors;
-    const free = await getFreeSlots({
-      clinic,
-      doctors: listed.map((d) => ({ id: String(d._id), schedule: d.schedule ?? null })),
-      from,
-      to,
-    });
-
-    const wanted = (time: string) =>
-      input.part_of_day === "morning" ? time < "12:00" : input.part_of_day === "afternoon" ? time >= "12:00" : true;
-
-    const lines: string[] = [];
-    let count = 0;
-    for (let day = from; day <= to && count < MAX_SLOTS; day = addDays(day, 1)) {
-      const dayLines: string[] = [];
-      for (const doctor of listed) {
-        const times = (free[String(doctor._id)]?.[day] ?? []).filter((t) => wanted(startTime(t)));
-        const shown = times.slice(0, Math.min(MAX_PER_DOCTOR_DAY, MAX_SLOTS - count));
-        if (!shown.length) continue;
-        count += shown.length;
-        const cells = shown.map((timeSlot) => `${refs.add("slot", { doctorId: doctor._id, date: day, timeSlot })} ${startTime(timeSlot)}`);
-        dayLines.push(`  ${nameOf(doctor.name)}: ${cells.join(", ")}`);
-      }
-      if (dayLines.length) lines.push(`${shortDay(day)} (${day})`, ...dayLines);
-    }
-
+    const { from, to, lines } = await listFreeSlots(input, { clinic, doctors: preferred ? [preferred] : doctors, refs });
     const header = `FREE SLOTS at ${nameOf(clinic.name)}, ${from} to ${to}${preferred ? `, preferred doctor only (${nameOf(preferred.name)}, works ${describeHours(clinic, preferred.schedule)})` : ""}`;
     if (!lines.length) return `${header}: none. Offer other days, or the waitlist on the Waitlist page.`;
-    return [header, ...lines, ...(count >= MAX_SLOTS ? ["(More slots exist; ask the patient to narrow the day or time.)"] : [])].join("\n");
+    return [header, ...lines].join("\n");
   },
 });
 
@@ -120,11 +78,15 @@ export const getMyAppointments = defineTool({
       .populate("clinicId", "name")
       .lean<BookingRow[]>();
     if (!rows.length) return `${when.toUpperCase()} APPOINTMENTS: none.`;
+    const waiting = new Set(
+      (await Waitlist.find({ appointmentId: { $in: rows.map((a) => a._id) }, status: { $in: OPEN_WAITLIST } }).select("appointmentId").lean())
+        .map((w) => String(w.appointmentId)),
+    );
     return [
       `${when.toUpperCase()} APPOINTMENTS (at most 10)`,
       ...rows.map(
         (a) =>
-          `${refs.add("appointment", { id: a._id })} ${shortDay(ymdOf(a.date))} ${startTime(a.timeSlot)}, ${nameOf(a.doctorId?.name, "a doctor")}, ${nameOf(a.clinicId?.name, "a clinic")}, ${a.status}`,
+          `${refs.add("appointment", { id: a._id })} ${shortDay(ymdOf(a.date))} ${startTime(a.timeSlot)}, ${nameOf(a.doctorId?.name, "a doctor")}, ${nameOf(a.clinicId?.name, "a clinic")}, ${a.status}${waiting.has(String(a._id)) ? ", on the waitlist" : ""}`,
       ),
     ].join("\n");
   },
@@ -167,4 +129,31 @@ export const getMyRecord = defineTool({
   },
 });
 
-export const PATIENT_TOOLS = [findFreeSlots, getMyAppointments, getMyWaitlist, getMyRecord];
+/**
+ * Offers a Join waitlist button for one of the patient's bookings. It
+ * checks the booking now, so Tunji never shows a button that cannot work;
+ * the waitlist route checks it all again when the patient taps.
+ */
+export const offerJoinWaitlist = defineTool({
+  name: "offer_join_waitlist",
+  description:
+    "Offer a Join waitlist button for one of the patient's confirmed upcoming visits (a ref like A3 from get_my_appointments). " +
+    "Call it only after the patient chose which visit to use. Joining asks for an earlier slot with the same doctor.",
+  roles: PATIENT,
+  input: z.object({ appointment: z.string().describe("The appointment ref, like A3") }),
+  async run({ appointment }, { user, refs }) {
+    const id = refs.idOf(appointment, "appointment");
+    if (!id) throw new ToolError("Unknown appointment ref. Call get_my_appointments first.");
+    await connectDB();
+    const booking = await Appointment.findOne({ _id: id, patientId: user.userId }).select("status startsAt").lean<{ status: string; startsAt: Date }>();
+    if (!booking) throw new ToolError("Unknown appointment ref. Call get_my_appointments first.");
+    if (booking.status !== "confirmed") throw new ToolError("Only confirmed visits can join the waitlist. This one is " + booking.status + ".");
+    if (booking.startsAt <= new Date()) throw new ToolError("This visit has already started.");
+    if (await Waitlist.exists({ appointmentId: id, status: { $in: OPEN_WAITLIST } })) {
+      throw new ToolError("This visit is already on the waitlist.");
+    }
+    return buttonReady(refs.add("action", { action: "join_waitlist", id: new mongoose.Types.ObjectId(id) }));
+  },
+});
+
+export const PATIENT_TOOLS = [findFreeSlots, getMyAppointments, getMyWaitlist, getMyRecord, offerJoinWaitlist];

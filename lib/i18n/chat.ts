@@ -1,4 +1,4 @@
-import type { Language, UserRole } from "@/lib/constants";
+import type { ActionKind, Language, UserRole } from "@/lib/constants";
 
 /**
  * The chat panel's own words in English and Yoruba. The replies come from
@@ -27,13 +27,27 @@ export const CHAT_TEXT = {
     send: "Send",
     newChat: "New chat",
     close: "Close",
-    slots: "Free slots",
-    book: "Book this slot",
-    booking: "Booking...",
+    actions: "Tap to confirm",
+    button: {
+      book: "Book",
+      join_waitlist: "Join waitlist",
+      confirm_visit: "Confirm",
+      accept_request: "Accept",
+      decline_request: "Decline",
+      revoke_invite: "Revoke",
+    } satisfies Record<ActionKind, string>,
+    done: {
+      book: "Done! The visit is booked. A WhatsApp message will follow.",
+      join_waitlist: "Done! You are on the waitlist. You will get a message if an earlier slot frees up.",
+      confirm_visit: "Visit confirmed. The patient has been told.",
+      accept_request: "Request accepted. The patient has been told.",
+      decline_request: "Request declined. The patient has been told.",
+      revoke_invite: "The invite code is revoked.",
+    } satisfies Record<ActionKind, string>,
+    working: "Please wait...",
+    expires: (ymd: string) => `Expires ${english(ymd)}`,
     failed: "I ran into a problem. Please try again in a moment.",
-    bookFailed: (reason: string) => `Sorry, I could not book that slot: ${reason}`,
-    booked: (doctor: string, ymd: string, time: string) =>
-      `Done! You are booked with ${doctor} on ${english(ymd)} at ${time}. You will get a WhatsApp message soon.`,
+    actionFailed: (reason: string) => `Sorry, that did not work: ${reason}`,
     day: english,
     hint: "Enter to send · Shift+Enter for a new line",
     language: "Reply language",
@@ -55,13 +69,27 @@ export const CHAT_TEXT = {
     send: "Fi ránṣẹ́",
     newChat: "Ìjíròrò tuntun",
     close: "Pa á dé",
-    slots: "Àwọn àkókò tó wà",
-    book: "Gba àkókò yìí",
-    booking: "Ẹ dúró díẹ̀...",
+    actions: "Ẹ tẹ̀ ẹ́ láti fọwọ́ sí i",
+    button: {
+      book: "Gba àkókò yìí",
+      join_waitlist: "Wọ waitlist",
+      confirm_visit: "Fọwọ́ sí i",
+      accept_request: "Gbà á",
+      decline_request: "Kọ̀ ọ́",
+      revoke_invite: "Fagilé e",
+    } satisfies Record<ActionKind, string>,
+    done: {
+      book: "Ó ti parí! A ti gba àkókò náà. Ìfiránṣẹ́ WhatsApp yóò tẹ̀lé e.",
+      join_waitlist: "Ó ti parí! Ẹ ti wà lórí waitlist. A ó fi ìfiránṣẹ́ ránṣẹ́ sí yín tí àkókò tó ṣáájú bá ṣí sílẹ̀.",
+      confirm_visit: "A ti fọwọ́ sí ìpàdé náà. A ti sọ fún aláìsàn náà.",
+      accept_request: "A ti gba ìbéèrè náà. A ti sọ fún aláìsàn náà.",
+      decline_request: "A ti kọ ìbéèrè náà. A ti sọ fún aláìsàn náà.",
+      revoke_invite: "A ti fagilé kóòdù ìpè náà.",
+    } satisfies Record<ActionKind, string>,
+    working: "Ẹ dúró díẹ̀...",
+    expires: (ymd: string) => `Yóò parí ní ${digits(ymd)}`,
     failed: "Ìṣòro kan ṣẹlẹ̀. Ẹ jọ̀wọ́ ẹ gbìyànjú lẹ́ẹ̀kan sí i.",
-    bookFailed: (reason: string) => `Ẹ má bínú, mi ò lè gba àkókò yẹn: ${reason}`,
-    booked: (doctor: string, ymd: string, time: string) =>
-      `Ó ti parí! A ti kọ orúkọ yín sílẹ̀ láti rí ${doctor} ní ${digits(ymd)} ní agogo ${time}. Ẹ ó rí ìfiránṣẹ́ WhatsApp láìpẹ́.`,
+    actionFailed: (reason: string) => `Ẹ má bínú, kò ṣiṣẹ́: ${reason}`,
     day: digits,
     hint: "Enter láti fi ránṣẹ́ · Shift+Enter fún ìlà tuntun",
     language: "Èdè ìdáhùn",
