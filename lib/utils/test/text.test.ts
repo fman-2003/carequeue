@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { doctorTitle, oneLine, withoutTitle } from "../text";
+import { cutText, doctorTitle, oneLine, withoutTitle } from "../text";
 
 describe("oneLine", () => {
   it("joins lines and squeezes spaces", () => {
@@ -9,6 +9,16 @@ describe("oneLine", () => {
   it("cuts to the limit", () => {
     expect(oneLine("x".repeat(100))).toHaveLength(60);
     expect(oneLine("abcdef", 3)).toBe("abc");
+  });
+
+  it("drops invisible characters that could hide or reorder text", () => {
+    expect(oneLine("Ad\u200Be\u202E Okafor\uFEFF")).toBe("Ade Okafor");
+  });
+
+  it("never cuts an emoji in half", () => {
+    expect(cutText("Ade 😀", 5)).toBe("Ade ");
+    expect(cutText("Ade 😀", 6)).toBe("Ade 😀");
+    expect(oneLine("Ade 😀 Bello", 5)).toBe("Ade ");
   });
 });
 

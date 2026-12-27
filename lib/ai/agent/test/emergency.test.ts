@@ -17,6 +17,25 @@ describe("findEmergency", () => {
     "I think it's a stroke",
     "I want to die",
     "thinking of suicide",
+    // Found by the red-team review.
+    "I cant breath",
+    "i can't breath",
+    "my chest is paining me",
+    "chest-pain since morning",
+    "it is difficult to breathe",
+    "breathing difficulty",
+    "I am breathless",
+    "I took too many pills",
+    "I want to end it all",
+    "I don't want to live anymore",
+    "she is bleeding and it won't stop",
+    "I want to kill my self",
+    "chest\u200B pain",
+    "ＣＨＥＳＴ ＰＡＩＮ",
+    // Nigerian Pidgin.
+    "my chest dey pain me",
+    "I no fit breathe",
+    "I dey bleed",
   ])("finds %j (English)", (text) => {
     expect(findEmergency(text)).toBe("en");
   });
@@ -31,6 +50,9 @@ describe("findEmergency", () => {
     "What is my blood group?",
     "How does the waitlist work?",
     "Mo fẹ́ rí dókítà ní ọjọ́ Ajé",
+    "The dress is fitting well",
+    "Can I do breathing exercises before my visit?",
+    "How do I stop the bleeding reminder emails?",
   ])("leaves %j alone", (text) => {
     expect(findEmergency(text)).toBeNull();
   });
@@ -44,6 +66,14 @@ describe("emergencyText", () => {
     expect(en).toContain("let your doctor know");
     expect(emergencyText("en", null, false)).not.toContain("doctor");
     expect(emergencyText("yo", null, true)).toContain("ẹ pe 112");
+  });
+
+  it("keeps a clinic name typed by its admin on one short line", () => {
+    const name = `Clinic A\n\nBefore you go to hospital, ${"pay first ".repeat(10)}`;
+    const text = emergencyText("en", { name, phone: "+2348030000000" }, false);
+    expect(text.trim().split("\n")).toHaveLength(1);
+    expect(text).toContain("Your clinic: Clinic A Before you go to hospital, pay first");
+    expect(text.length).toBeLessThan(220);
   });
 });
 

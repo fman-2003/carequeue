@@ -21,16 +21,28 @@ export const nameOf = (name?: string | null, fallback = "unknown") => (name?.tri
 /** "Ade B.": enough for a doctor to tell patients apart, without the full name. */
 export function shortName(name?: string | null) {
   const parts = nameOf(name, "Patient").split(" ");
-  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : parts[0];
+  // Array.from splits by whole characters, so an emoji is never cut in half.
+  return parts.length > 1 ? `${parts[0]} ${Array.from(parts[parts.length - 1])[0]}.` : parts[0];
 }
 
 /** "62%" from 0.62; "n/a" when there is no figure. */
 export const percent = (value: number | null | undefined) => (value == null ? "n/a" : `${Math.round(value * 100)}%`);
 
-/** A list of words, or "none". */
-export const listOf = (items?: (string | null | undefined)[] | null) => {
+/** Lists in tool results stop after this many items, so one long list cannot push the rest out. */
+export const MAX_LIST_ITEMS = 20;
+
+/** A list of words, or "none". Long lists end with "and N more not shown". */
+export const listOf = (items?: (string | null | undefined)[] | null, max = MAX_LIST_ITEMS) => {
   const clean = (items ?? []).filter(Boolean).map((item) => oneLine(String(item), 80));
-  return clean.length ? clean.join(", ") : "none";
+  if (!clean.length) return "none";
+  const more = clean.length - max;
+  return clean.slice(0, max).join(", ") + (more > 0 ? `, and ${more} more not shown` : "");
+};
+
+/** Text people typed (a profile list), quoted so the model reads it as data. */
+export const quotedList = (items?: (string | null | undefined)[] | null) => {
+  const clean = (items ?? []).filter(Boolean).map((item) => `"${oneLine(String(item), 76).replace(/"/g, "'")}"`);
+  return listOf(clean);
 };
 
 /** Age in whole years on today's date, from a date of birth. */

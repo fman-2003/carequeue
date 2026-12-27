@@ -98,6 +98,7 @@ export const findMyPatient = defineTool({
     "Call this before get_patient_record when the doctor names a patient.",
   roles: DOCTOR,
   input: z.object({ name: z.string().trim().min(2).max(60).describe("Part of the patient's name") }),
+  freeText: ["name"],
   async run({ name }, { user, refs }) {
     if (!user.clinicId) throw new ToolError(NO_CLINIC);
     await connectDB();
@@ -127,6 +128,7 @@ export const getPatientRecord = defineTool({
     "Needs a patient ref from find_my_patient or get_my_schedule. Works only for the doctor's own patients who let Tunji read their records.",
   roles: DOCTOR,
   input: z.object({ patient: z.string().trim().max(12).describe("A patient ref, like P3"), part: recordPart }),
+  readsRecords: true,
   async run({ patient, part }, ctx) {
     const { user } = ctx;
     const patientId = ctx.refs.idOf(patient, "patient");

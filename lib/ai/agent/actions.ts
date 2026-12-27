@@ -8,7 +8,8 @@ import Notification from "@/lib/models/Notification";
 import User from "@/lib/models/User";
 import type { IChatRef } from "@/lib/models/ChatSession";
 import { DOCTOR_DECLINE_REASONS, type ActionKind, type DoctorDeclineReason } from "@/lib/constants";
-import { startTime, ymdOf } from "./format";
+import { canDoctorSeePatient } from "@/lib/auth/access";
+import { shortName, startTime, ymdOf } from "./format";
 import type { RefBook } from "./refs";
 import type { AgentUser } from "./tool";
 
@@ -45,7 +46,9 @@ const book: Build = async (slot, user) => {
   if (user.role === "doctor" && String(slot.doctorId) !== user.userId) return null;
   const doctor = await User.findOne({ _id: slot.doctorId, role: "doctor", clinicId: user.clinicId }).select("name").lean<Named>();
   if (!doctor) return null;
-  const name = user.role === "doctor" ? await nameById(patientId) : doctor.name;
+  // A doctor's button names the patient only while the doctor may still see them (same clinic, still theirs).
+  if (user.role === "doctor" && !(await canDoctorSeePatient(user.userId, user.clinicId, patientId))) return null;
+  const name = user.role === "doctor" ? shortName(await nameById(patientId)) : doctor.name;
   if (!name) return null;
   return {
     name,

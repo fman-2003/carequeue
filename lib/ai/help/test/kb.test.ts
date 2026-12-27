@@ -48,12 +48,21 @@ describe("the safety scan", () => {
     ["password: hunter2", "a secret value"],
     ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc", "a sign-in token"],
     ["Card 4111111111111111", "a long number (phone, card, NIN or account)"],
+    // Spaced, dashed, hidden or look-alike forms.
+    ["Call +234 803 123 4567", "a phone number"],
+    ["Call 0803-123-4567", "a phone number"],
+    ["Card 4111 1111 1111 1111", "a long number (phone, card, NIN or account)"],
+    ["Call ０８０３１２３４５６７", "a phone number"],
+    ["Write to ade [at] gmail [dot] com", "a hidden email address"],
+    ["The test password is Passw0rd1", "a password"],
+    ["Signing secret whsec_abcdefghijklmnop1234", "an API key"],
   ])("flags %j", (text, expected) => {
     expect(scanForSensitive(text)).toContain(expected);
   });
 
   it("lets normal help text through, emergency number included", () => {
     expect(scanForSensitive("In an emergency call 112. A waitlist offer lasts 45 minutes, and you can change clinic 2 times a year.")).toEqual([]);
+    expect(scanForSensitive("Your password is never shown to staff. Book 08:00 to 17:00, up to 60 days ahead.")).toEqual([]);
   });
 
   it("rejects empty, too long, duplicate and unsafe sections", () => {

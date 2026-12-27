@@ -60,6 +60,8 @@ export interface IChatSession extends Document {
   refSeq: number;
   /** When doctors were last alerted about a possible emergency in this chat. */
   alertedAt: Date | null;
+  /** Set while a reply is being written: one message at a time per user. Ends by itself if a server dies mid-reply. */
+  busyUntil: Date | null;
   usage: {
     inputTokens: number;
     outputTokens: number;
@@ -103,6 +105,7 @@ const ChatSessionSchema = new Schema<IChatSession>(
     ],
     refSeq: { type: Number, default: 0 },
     alertedAt: { type: Date, default: null },
+    busyUntil: { type: Date, default: null },
     usage: {
       inputTokens: { type: Number, default: 0 },
       outputTokens: { type: Number, default: 0 },

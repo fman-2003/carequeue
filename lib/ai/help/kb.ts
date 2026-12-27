@@ -77,6 +77,7 @@ export async function loadHelpLibrary(root = process.cwd()): Promise<HelpChunkIn
  */
 const SENSITIVE: [string, RegExp][] = [
   ["an email address", /[\w.+-]+@[\w-]+\.[\w.-]+/],
+  ["a hidden email address", /[\w.+-]+\s*[[(]\s*at\s*[\])]\s*[\w-]+\s*[[(]\s*dot\s*[\])]/i],
   ["a phone number", /(?:\+?234|\b0)[789][01]\d{8}\b/],
   ["a long number (phone, card, NIN or account)", /\d{7,}/],
   ["a database id", /\b[0-9a-f]{24}\b/i],
@@ -84,14 +85,23 @@ const SENSITIVE: [string, RegExp][] = [
   ["a link with a password", /\/\/[^\s/:@]+:[^\s/@]+@/],
   ["a private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
   ["a sign-in token", /\beyJ[\w-]{10,}\.[\w-]{10,}/],
-  ["an API key", /\b(?:sk|pk|rk|gsk|ghp|gho|github_pat|xox[abprs]|AKIA|AIza|EAA)[-_]?[A-Za-z0-9_-]{16,}/],
+  ["an API key", /\b(?:sk|pk|rk|gsk|ghp|gho|github_pat|xox[abprs]|AKIA|AIza|EAA|whsec|shpat)[-_]?[A-Za-z0-9_-]{16,}/],
   ["a secret setting name", /\b[A-Z][A-Z0-9_]*_(?:KEY|SECRET|TOKEN|PASSWORD|URI)\b/],
   ["a secret value", /\b(?:password|passwd|secret|api[ _-]?key|token)\s*[:=]\s*\S+/i],
+  ["a password", /\b(?:password|passcode)\s+(?:is|was)\s*:?\s*(?=\S*\d)\S{6,}/i],
   ["random-looking text", /[A-Za-z0-9+/_-]{32,}/],
 ];
 
+/**
+ * Looks at the text twice: as written (after NFKC, which turns look-alike
+ * characters such as fullwidth digits into plain ones), and with the
+ * spaces and dashes between digits taken out, so "0803 123 4567" is seen
+ * as the phone number it is.
+ */
 export function scanForSensitive(text: string): string[] {
-  return SENSITIVE.filter(([, pattern]) => pattern.test(text)).map(([name]) => name);
+  const plain = text.normalize("NFKC");
+  const digitsJoined = plain.replace(/(\d)[\s.-]+(?=\d)/g, "$1");
+  return SENSITIVE.filter(([, pattern]) => pattern.test(plain) || pattern.test(digitsJoined)).map(([name]) => name);
 }
 
 /** Everything wrong with the library. Empty means it is safe to index. */

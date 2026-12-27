@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import mongoose from "mongoose";
 import { connectDB } from "@/lib/db";
 import ChatSession, {
@@ -13,19 +14,32 @@ import User from "@/lib/models/User";
 import { anthropic, Anthropic, CHAT_MODEL, thinkingOff } from "@/lib/ai/anthropic";
 import { RefBook } from "@/lib/ai/agent/refs";
 import { buildActions, type ChatAction } from "@/lib/ai/agent/actions";
-import { apiToolsFor, runTool } from "@/lib/ai/agent/registry";
+import { apiToolsFor, readsRecords, refuseCall, runTool } from "@/lib/ai/agent/registry";
 import { contextBlock, systemRules } from "@/lib/ai/agent/prompt";
 import { isTunjiEnabled } from "@/lib/ai/agent/killSwitch";
 import { alertDoctors, emergencyText, findEmergency } from "@/lib/ai/agent/emergency";
 import type { AgentUser } from "@/lib/ai/agent/tool";
 import { AppError } from "@/lib/security/errors";
 import { lagosToday } from "@/lib/utils/time";
+import { cutText } from "@/lib/utils/text";
 import { ROLES, type Language, type UserRole } from "@/lib/constants";
 import { createMarkerFilter } from "./chat/markers";
 
 /** Tool rounds in one message. After this the model must answer with what it has. */
 export const MAX_TOOL_ROUNDS = 5;
 const MAX_REPLY_TOKENS = 1000;
+/** Tool calls the model may make at once; more are refused. */
+export const MAX_CALLS_PER_ROUND = 4;
+/** Input tokens one message may use across all rounds. Past this the model must answer with what it has. */
+export const TURN_INPUT_BUDGET = 80_000;
+/** How long one reply holds the chat. Longer than the route's 60 second limit, so a live reply always keeps it. */
+const BUSY_MS = 90_000;
+
+/** Kept in the chat instead of a reply that showed record details, so they are always read again with the live checks. */
+const RECORD_PLACEHOLDER: Record<Language, string> = {
+  en: "(Record details were shown here. They are not kept in the chat: fetch them again if asked.)",
+  yo: "(A fi àlàyé ìwé ìlera hàn níbí. A kò tọ́jú rẹ̀ sínú ìjíròrò yìí: ẹ béèrè lẹ́ẹ̀kan sí i láti rí i.)",
+};
 
 /** What the browser receives, one JSON object per line. */
 export type ChatEvent =
@@ -47,6 +61,9 @@ export type ChatTurn = {
   clinic: { name: string; phone?: string | null } | null;
   history: Anthropic.MessageParam[];
   refs: RefBook;
+  language: Language;
+  /** This turn's hold on the chat, released when the reply ends. */
+  busyUntil: Date;
 };
 
 type UserRow = {
@@ -106,18 +123,25 @@ export async function prepareChatTurn(viewer: Viewer, input: { message: string; 
     if (err?.code !== 11000) throw err;
   });
 
-  // Both daily caps in one atomic step: a request over either matches nothing.
+  // Both daily caps and the one-reply-at-a-time hold in one atomic step:
+  // a request over a cap, or sent while a reply is still running, matches nothing.
+  const now = new Date();
+  const busyUntil = new Date(now.getTime() + BUSY_MS);
   const session = await ChatSession.findOneAndUpdate(
     {
       userId,
       day,
       turns: { $lt: CHAT_DAILY_LIMIT },
       $expr: { $lt: [{ $add: ["$usage.inputTokens", "$usage.outputTokens", "$usage.cacheWriteTokens"] }, CHAT_DAILY_TOKENS] },
+      $or: [{ busyUntil: null }, { busyUntil: { $lte: now } }],
     },
-    { $inc: { turns: 1 }, $set: { expiresAt: chatSessionTtl(), language: input.language } },
+    { $inc: { turns: 1 }, $set: { expiresAt: chatSessionTtl(), language: input.language, busyUntil } },
     { returnDocument: "after" },
   ).lean();
   if (!session) {
+    if (await ChatSession.exists({ userId, day, busyUntil: { $gt: now } })) {
+      throw refuse("Tunji is still answering your last message. Please wait for it to finish.", 409);
+    }
     throw refuse(`You have reached today's limit for Tunji (${CHAT_DAILY_LIMIT} messages). Please try again tomorrow.`, 429);
   }
 
@@ -147,12 +171,18 @@ export async function prepareChatTurn(viewer: Viewer, input: { message: string; 
     }),
     emergency,
     clinic,
+    language: input.language,
+    busyUntil,
     history,
     refs: new RefBook(refs, session.refSeq ?? 0),
   };
 }
 
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number };
+const noUsage = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+
+/** An opaque id for the provider's abuse checks: a hash, so not even the database id leaves the app. */
+const providerUserId = (userId: string) => createHash("sha256").update(`tunji:${userId}`).digest("hex").slice(0, 32);
 
 /**
  * Streams the reply. This is an async generator: a function that hands
@@ -170,7 +200,10 @@ type Usage = { input: number; output: number; cacheRead: number; cacheWrite: num
  */
 export async function* streamChatReply(turn: ChatTurn, signal?: AbortSignal): AsyncGenerator<ChatEvent> {
   const filter = createMarkerFilter();
-  const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const usage = noUsage();
+  // The round in progress. Counted even if the user closes the chat halfway, so the daily token cap cannot be dodged.
+  let round = noUsage();
+  let usedRecords = false;
   const tools = apiToolsFor(turn.user.role);
   const system: Anthropic.TextBlockParam[] = [
     { type: "text", text: systemRules(turn.user.role), cache_control: { type: "ephemeral" } },
@@ -195,8 +228,13 @@ export async function* streamChatReply(turn: ChatTurn, signal?: AbortSignal): As
       yield show(emergencyText(turn.emergency, turn.clinic, told));
     }
 
-    for (let round = 0; ; round++) {
-      const lastRound = round >= MAX_TOOL_ROUNDS;
+    for (let step = 0; ; step++) {
+      // Switched off mid-reply: stop before the next paid call.
+      if (step > 0 && !(await isTunjiEnabled())) {
+        yield { type: "error", message: "Tunji was just switched off. Everything else in CareQueue still works." };
+        return;
+      }
+      const lastRound = step >= MAX_TOOL_ROUNDS || usage.input + usage.cacheRead + usage.cacheWrite >= TURN_INPUT_BUDGET;
       stream = anthropic().messages.stream(
         {
           model: CHAT_MODEL,
@@ -211,14 +249,16 @@ export async function* streamChatReply(turn: ChatTurn, signal?: AbortSignal): As
           tool_choice: { type: lastRound ? "none" : "auto" },
           messages: [...messages],
           // An opaque id (no name or contact details) that helps the provider spot abuse.
-          metadata: { user_id: turn.user.userId },
+          metadata: { user_id: providerUserId(turn.user.userId) },
         },
         { signal },
       );
 
       let firstPiece = true;
       for await (const event of stream) {
-        if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+        if (event.type === "message_start") round = usageOf(event.message.usage);
+        else if (event.type === "message_delta") round.output = event.usage.output_tokens;
+        else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
           // Text from an earlier round ("Let me check.") and this one go on separate lines.
           const piece = firstPiece && shown.trim() && !shown.endsWith("\n") ? `\n${event.delta.text}` : event.delta.text;
           firstPiece = false;
@@ -228,9 +268,9 @@ export async function* streamChatReply(turn: ChatTurn, signal?: AbortSignal): As
       }
 
       const final: Anthropic.Message = await stream.finalMessage();
-      addUsage(usage, final.usage);
+      addUsage(usage, usageOf(final.usage));
+      round = noUsage();
       if (final.stop_reason === "refusal") {
-        await saveTurn(turn, null, usage);
         yield { type: "error", message: "Sorry, I can't help with that. Please ask me something else." };
         return;
       }
@@ -240,63 +280,89 @@ export async function* streamChatReply(turn: ChatTurn, signal?: AbortSignal): As
       // max_tokens is never run.
       if (final.stop_reason !== "tool_use" || !calls.length || lastRound) break;
 
+      usedRecords ||= readsRecords(turn.user.role, calls.map((c) => c.name));
       messages.push({ role: "assistant", content: final.content });
-      const results = await Promise.all(calls.map((call) => runTool(call, { user: turn.user, refs: turn.refs })));
+      const results = await Promise.all(
+        calls.map((call, i) =>
+          i < MAX_CALLS_PER_ROUND
+            ? runTool(call, { user: turn.user, refs: turn.refs })
+            : refuseCall(call, `Too many tools at once. Call at most ${MAX_CALLS_PER_ROUND} at a time.`),
+        ),
+      );
       messages.push({ role: "user", content: results });
     }
 
     const rest = filter.end();
     if (rest) yield show(rest);
 
-    await saveTurn(turn, shown, usage);
+    await saveTurn(turn, usedRecords ? RECORD_PLACEHOLDER[turn.language] : shown);
     yield { type: "done", actions: await buildActions(filter.ids, turn.refs, turn.user) };
   } catch (err) {
     if (err instanceof Anthropic.APIUserAbortError) return; // the user closed the chat
     console.error("[chat]", err instanceof Error ? err.name : "unknown");
-    await saveTurn(turn, null, usage).catch(() => {});
     yield { type: "error", message: "Tunji is not available right now. Please try again in a moment." };
   } finally {
     // Stops the paid request if the browser went away mid-reply.
     if (stream && !stream.ended) stream.abort();
+    // Every path ends here, an early close too: count the tokens and free the chat for the next message.
+    addUsage(usage, round);
+    await endTurn(turn, usage).catch((err) => console.error("[chat] could not end the turn", err instanceof Error ? err.name : "unknown"));
   }
 }
 
-function addUsage(total: Usage, usage: Anthropic.Usage) {
-  total.input += usage.input_tokens;
-  total.output += usage.output_tokens;
-  total.cacheRead += usage.cache_read_input_tokens ?? 0;
-  total.cacheWrite += usage.cache_creation_input_tokens ?? 0;
+const usageOf = (u: Anthropic.Usage): Usage => ({
+  input: u.input_tokens ?? 0,
+  output: u.output_tokens ?? 0,
+  cacheRead: u.cache_read_input_tokens ?? 0,
+  cacheWrite: u.cache_creation_input_tokens ?? 0,
+});
+
+function addUsage(total: Usage, add: Usage) {
+  total.input += add.input;
+  total.output += add.output;
+  total.cacheRead += add.cacheRead;
+  total.cacheWrite += add.cacheWrite;
+}
+
+/** Adds the turn's tokens to the day's count and releases this turn's hold (only its own: the time must match). */
+async function endTurn(turn: ChatTurn, usage: Usage) {
+  await Promise.all([
+    ChatSession.updateOne(
+      { _id: turn.sessionId },
+      {
+        $inc: {
+          "usage.inputTokens": usage.input,
+          "usage.outputTokens": usage.output,
+          "usage.cacheReadTokens": usage.cacheRead,
+          "usage.cacheWriteTokens": usage.cacheWrite,
+        },
+      },
+    ),
+    ChatSession.updateOne({ _id: turn.sessionId, busyUntil: turn.busyUntil }, { $set: { busyUntil: null } }),
+  ]);
 }
 
 /**
  * Keeps the last messages (text only: tool results are never stored, so
- * records are always read fresh), the new refs, and the tokens, so the
- * daily cap and the real cost can be measured. `reply` null: only usage.
+ * records are always read fresh) and the new refs. Tokens are counted in
+ * endTurn.
  */
-async function saveTurn(turn: ChatTurn, reply: string | null, usage: Usage) {
+async function saveTurn(turn: ChatTurn, reply: string) {
   const now = new Date();
   await ChatSession.updateOne(
     { _id: turn.sessionId },
     {
       $push: {
-        ...(reply !== null && {
-          messages: {
-            $each: [
-              { role: "user", content: turn.message, createdAt: now },
-              { role: "assistant", content: reply.trim().slice(0, 8000) || "…", createdAt: now },
-            ],
-            $slice: -CHAT_HISTORY_LIMIT,
-          },
-        }),
+        messages: {
+          $each: [
+            { role: "user", content: turn.message, createdAt: now },
+            { role: "assistant", content: cutText(reply.trim(), 8000) || "…", createdAt: now },
+          ],
+          $slice: -CHAT_HISTORY_LIMIT,
+        },
         refs: { $each: turn.refs.added, $slice: -CHAT_REF_LIMIT },
       },
       $max: { refSeq: turn.refs.lastSeq },
-      $inc: {
-        "usage.inputTokens": usage.input,
-        "usage.outputTokens": usage.output,
-        "usage.cacheReadTokens": usage.cacheRead,
-        "usage.cacheWriteTokens": usage.cacheWrite,
-      },
     },
   );
 }

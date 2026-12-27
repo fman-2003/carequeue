@@ -5,6 +5,7 @@ import User from "@/lib/models/User";
 import { NOTIFY_FIELDS, notifyUser } from "@/lib/services/notification.service";
 import { formatMoment } from "@/lib/utils/time";
 import type { Language } from "@/lib/constants";
+import { oneLine } from "@/lib/utils/text";
 import type { AgentUser } from "./tool";
 
 /**
@@ -17,21 +18,33 @@ import type { AgentUser } from "./tool";
  * The Yoruba rules need a check by a native speaker.
  */
 const EN = [
-  /\bchest (pain|pains|hurts?|tight(ness)?)\b/,
+  /\bchest ?(is )?(pain|pains|paining|hurts?|hurting|tight(ness)?)\b/,
   /\b(pain|tightness) in (my|the|his|her) chest\b/,
-  /\b(can ?not|can't|cant|unable to|struggling to|hard to|trouble|difficulty) breath(e|ing)\b/,
-  /\bnot breathing\b/,
+  /\b(can ?not|can't|cant|unable to|struggling to|hard to|difficult to|trouble|difficulty|problem) breath(e|ing)?\b/,
+  /\bbreathing (difficulty|problem|trouble)\b/,
+  /\b(not breathing|breathless|gasping)\b/,
   /\bshort(ness)? of breath\b/,
   /\bchoking\b/,
   /\b(heavy|severe|serious|a lot of|lots of) bleeding\b/,
   /\bbleeding (a lot|heavily|badly|non ?stop)\b/,
   /\b(won't|wont|will not|can't|cant) stop bleeding\b/,
-  /\bbleeding (won't|wont|will not|doesn't|does not|has not|hasn't) stop(ped)?\b/,
+  // "bleeding and it won't stop": a few words may come between.
+  /\bbleeding\b(?: \S+){0,4} (won't|wont|will not|doesn't|does not|has not|hasn't|not) stop(ped)?\b/,
   /\b(unconscious|passed out|fainted|fainting|collapsed|unresponsive)\b/,
   /\b(seizure|seizures|convulsion|convulsions|convulsing)\b/,
   /\b(stroke|heart attack)\b/,
-  /\b(overdose|overdosed|poisoned|swallowed poison)\b/,
-  /\b(suicide|suicidal|kill myself|end my life|want to die|wanna die|hurt myself|harm myself|self[- ]?harm)\b/,
+  /\b(overdose|overdosed|poisoned|swallowed poison|too many (pills|tablets|drugs))\b/,
+  /\b(suicide|suicidal|kill my ?self|end my life|end it all|want to die|wanna die|hurt my ?self|harm my ?self|self[- ]?harm)\b/,
+  /\b(don't|dont|do not) want to (live|be alive)\b/,
+];
+
+/** Nigerian Pidgin. Needs a check by a native speaker too. */
+const PCM = [
+  /\bchest (dey|de) (pain|hurt)\b/, // my chest dey pain me
+  /\b(i|e|she|he) no fit breathe?\b/, // cannot breathe
+  /\b(i|e|she|he) (dey|de) bleed\b/, // is bleeding
+  /\b(i|e|she|he) don faint\b/, // has fainted
+  /\b(i|e|she|he) wan die\b/, // wants to die
 ];
 
 const YO = [
@@ -48,21 +61,26 @@ const YO = [
 
 const normalize = (text: string) =>
   text
-    .normalize("NFD")
+    .normalize("NFKD") // also turns look-alike letters (fullwidth, styled) into plain ones
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, "") // invisible characters
     .toLowerCase()
-    .replace(/[’`]/g, "'")
+    .replace(/[’‘`]/g, "'")
+    .replace(/[-_]/g, " ")
     .replace(/\s+/g, " ");
 
 /** The language of the rule that matched, or null when the text looks safe. */
 export function findEmergency(text: string): Language | null {
   const plain = normalize(text);
-  if (EN.some((rule) => rule.test(plain))) return "en";
+  if (EN.some((rule) => rule.test(plain)) || PCM.some((rule) => rule.test(plain))) return "en";
   if (YO.some((rule) => rule.test(plain))) return "yo";
   return null;
 }
 
 type Clinic = { name: string; phone?: string | null } | null;
+
+/** The clinic as one short line: its name is typed by its admin, so it cannot add lines to the fixed help. */
+const place = (clinic: { name: string; phone?: string | null }) => `${oneLine(clinic.name, 60)}, ${oneLine(clinic.phone ?? "", 20)}`;
 
 /** The fixed reply shown before the model's. */
 export function emergencyText(language: Language, clinic: Clinic, doctorsTold: boolean) {
@@ -71,7 +89,7 @@ export function emergencyText(language: Language, clinic: Clinic, doctorsTold: b
     yo
       ? "Tí èyí bá jẹ́ pàjáwìrì, ẹ lọ sí ẹ̀ka pàjáwìrì ilé ìwòsàn tó sún mọ́ yín jù lọ báyìí, tàbí ẹ pe 112."
       : "If this is an emergency, go to the nearest hospital emergency unit now, or call 112.",
-    clinic?.phone ? (yo ? `Ilé ìwòsàn yín: ${clinic.name}, ${clinic.phone}.` : `Your clinic: ${clinic.name}, ${clinic.phone}.`) : null,
+    clinic?.phone ? (yo ? `Ilé ìwòsàn yín: ${place(clinic)}.` : `Your clinic: ${place(clinic)}.`) : null,
     doctorsTold ? (yo ? "A ti sọ fún dókítà yín." : "I have let your doctor know.") : null,
   ];
   return `${lines.filter(Boolean).join(" ")}\n\n`;

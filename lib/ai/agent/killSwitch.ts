@@ -10,8 +10,8 @@ const CACHE_MS = 30_000;
 let cached: { enabled: boolean; at: number } | null = null;
 
 /**
- * The kill switch. Tunji is on unless the "tunji" setting says
- * `enabled: false`. Read at most every 30 seconds per server, so turning
+ * The kill switch. Tunji is on when there is no "tunji" setting, or it
+ * says `enabled: true`. Any other value (written by hand, say) means off. Read at most every 30 seconds per server, so turning
  * it off takes effect everywhere within half a minute, with no redeploy.
  * If the database cannot be read, Tunji stays off (fail closed).
  */
@@ -19,8 +19,8 @@ export async function isTunjiEnabled(now = Date.now()): Promise<boolean> {
   if (cached && now - cached.at < CACHE_MS) return cached.enabled;
   try {
     await connectDB();
-    const setting = await Setting.findById(TUNJI_SETTING).select("enabled").lean<{ enabled: boolean }>();
-    cached = { enabled: setting?.enabled !== false, at: now };
+    const setting = await Setting.findById(TUNJI_SETTING).select("enabled").lean<{ enabled: unknown }>();
+    cached = { enabled: !setting || setting.enabled === true, at: now };
   } catch (err) {
     console.error("[tunji] kill switch read failed", err instanceof Error ? err.name : "unknown");
     return false;

@@ -37,6 +37,14 @@ export type AgentTool<S extends z.ZodObject = z.ZodObject> = {
   description: string;
   roles: readonly UserRole[];
   input: S;
+  /**
+   * The result holds health record data. A reply that used it is not kept
+   * in the chat history, so later questions fetch the record again with
+   * the live access and consent checks.
+   */
+  readsRecords?: boolean;
+  /** Input fields that may hold personal details: the audit log keeps only their length. */
+  freeText?: readonly string[];
   run: (input: z.output<S>, ctx: ToolContext) => Promise<string>;
 };
 

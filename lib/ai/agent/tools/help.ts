@@ -70,6 +70,7 @@ export const searchHelp = defineTool({
   input: z.object({
     question: z.string().trim().min(3).max(300).describe("The question in a few words, in English"),
   }),
+  freeText: ["question"],
   async run({ question }, { user }) {
     await connectDB();
     const audience: HelpAudience[] = ["all", user.role];

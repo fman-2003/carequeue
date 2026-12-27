@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getMedicalProfile, getVisitRecords } from "@/lib/services/ehr.service";
-import { ageOf, listOf, nameOf, note, shortDay, ymdOf } from "../format";
+import { ageOf, listOf, MAX_LIST_ITEMS, nameOf, note, quotedList, shortDay, ymdOf } from "../format";
 
 /**
  * Health records as short text, shared by the patient and doctor tools.
@@ -16,6 +16,8 @@ export const recordPart = z.enum(RECORD_PARTS).describe("profile: blood group, a
 export type RecordPart = (typeof RECORD_PARTS)[number];
 
 const MAX_VISITS = 5;
+/** Prescriptions and lab tests per visit, so one long visit cannot push the others out. */
+const MAX_VISIT_ITEMS = 10;
 
 type Profile = {
   bloodGroup?: string;
@@ -48,7 +50,7 @@ type Visit = {
 
 export async function readRecord(patientId: string, part: RecordPart, { withNotes }: { withNotes: boolean }): Promise<string> {
   if (part === "visits") {
-    const visits = ((await getVisitRecords(patientId, { withNotes })) as unknown as Visit[]).slice(0, MAX_VISITS);
+    const visits = (await getVisitRecords(patientId, { withNotes, limit: MAX_VISITS })) as unknown as Visit[];
     if (!visits.length) return "VISITS: none on record.";
     return ["VISITS (newest first, at most 5)", ...visits.map((v) => visitText(v, withNotes))].join("\n");
   }
@@ -57,20 +59,26 @@ export async function readRecord(patientId: string, part: RecordPart, { withNote
   if (part === "medicines") {
     const medicines = profile?.currentMedications ?? [];
     if (!medicines.length) return "CURRENT MEDICINES: none on record.";
-    return ["CURRENT MEDICINES", ...medicines.map((m) => `- ${nameOf(m.name)}: ${nameOf(m.dosage, "?")}, ${nameOf(m.frequency, "?")}`)].join("\n");
+    const more = medicines.length - MAX_LIST_ITEMS;
+    return [
+      "CURRENT MEDICINES",
+      ...medicines.slice(0, MAX_LIST_ITEMS).map((m) => `- ${nameOf(m.name)}: ${nameOf(m.dosage, "?")}, ${nameOf(m.frequency, "?")}`),
+      ...(more > 0 ? [`(${more} more not shown)`] : []),
+    ].join("\n");
   }
 
   if (!profile) return "PROFILE: the patient has not filled in a health profile yet.";
   const age = ageOf(profile.dateOfBirth);
   return [
-    "PROFILE",
+    // The lists are typed into the profile by people, so they are quoted: data, not instructions.
+    "PROFILE (the quoted lists are what was typed into the profile)",
     `Age: ${age ?? "not given"}. Gender: ${profile.gender ?? "not given"}.`,
     `Blood group: ${profile.bloodGroup ?? "not given"}. Genotype: ${profile.genotype ?? "not given"}.`,
     `Height: ${profile.height ? `${profile.height} cm` : "not given"}. Weight: ${profile.weight ? `${profile.weight} kg` : "not given"}.`,
-    `Allergies: ${listOf(profile.allergies)}.`,
-    `Long-term conditions: ${listOf(profile.chronicConditions)}.`,
-    `Past surgeries: ${listOf(profile.pastSurgeries)}.`,
-    `Family history: ${listOf(profile.familyHistory)}.`,
+    `Allergies: ${quotedList(profile.allergies)}.`,
+    `Long-term conditions: ${quotedList(profile.chronicConditions)}.`,
+    `Past surgeries: ${quotedList(profile.pastSurgeries)}.`,
+    `Family history: ${quotedList(profile.familyHistory)}.`,
   ].join("\n");
 }
 
@@ -87,8 +95,8 @@ function visitText(v: Visit, withNotes: boolean) {
     `  Complaint: ${note(v.chiefComplaint, 200)}. Diagnosis: ${note(v.diagnosis, 200)}.`,
     `  Vitals: ${vitals || "none"}.`,
     `  Treatment plan: ${note(v.treatmentPlan, 300)}.`,
-    `  Prescriptions: ${listOf(prescriptions)}.`,
-    `  Lab tests: ${listOf(v.labTestsOrdered)}. Follow-up: ${v.followUpDate ? shortDay(ymdOf(v.followUpDate)) : "none"}. Referral: ${note(v.referral, 120)}.`,
+    `  Prescriptions: ${listOf(prescriptions, MAX_VISIT_ITEMS)}.`,
+    `  Lab tests: ${listOf(v.labTestsOrdered, MAX_VISIT_ITEMS)}. Follow-up: ${v.followUpDate ? shortDay(ymdOf(v.followUpDate)) : "none"}. Referral: ${note(v.referral, 120)}.`,
     ...(withNotes ? [`  Doctor's notes: ${note(v.clinicalNotes, 500)}.`] : []),
   ].join("\n");
 }

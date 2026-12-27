@@ -1,10 +1,22 @@
+/** Characters that show nothing but can hide or reorder text: zero-width spaces and joiners, and direction marks. */
+const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+
 /**
- * One line of text: line breaks and runs of spaces become one space, and
- * it is cut to `max` characters. Used for names put into prompts and into
- * WhatsApp messages, which refuse line breaks inside a value.
+ * One line of text: invisible characters are dropped, line breaks and runs
+ * of spaces become one space, and it is cut to `max` characters. Used for
+ * names put into prompts and into WhatsApp messages, which refuse line
+ * breaks inside a value.
  */
 export function oneLine(text: string, max = 60): string {
-  return text.replace(/\s+/g, " ").trim().slice(0, max);
+  return cutText(text.replace(INVISIBLE, "").replace(/\s+/g, " ").trim(), max);
+}
+
+/**
+ * The first `max` characters. An emoji is two JavaScript characters; a cut
+ * between them would leave half of one, which some services refuse.
+ */
+export function cutText(text: string, max: number): string {
+  return text.length <= max ? text : text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
 }
 
 /** Makes user input match literally inside a RegExp (no injected patterns). */

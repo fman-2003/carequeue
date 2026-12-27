@@ -47,6 +47,12 @@ export const getClinicStats = defineTool({
     const both = (key: keyof typeof k, asPercent = true) =>
       asPercent ? `${percent(k[key].value)} (before: ${percent(k[key].previous)})` : `${k[key].value ?? 0} (before: ${k[key].previous ?? 0})`;
     const movedTotal = movedOut.reduce((sum, r) => sum + r.count, 0);
+    // Reasons only once enough patients have left, and without counts: with
+    // one or two, a reason would point to a person the admin could name.
+    const reasons =
+      movedTotal >= MIN_FOR_REASONS
+        ? ` Most common reasons: ${movedOut.slice(0, 3).map((r) => TRANSFER_REASON_LABELS[r._id] ?? "Other").join("; ")}.`
+        : "";
 
     return [
       `CLINIC STATS, ${stats.range.from} to ${stats.range.to}, compared with the ${stats.range.days} days before`,
@@ -58,12 +64,15 @@ export const getClinicStats = defineTool({
       `Today: ${stats.today.total} appointments (${stats.today.pending} waiting for confirmation, ${stats.today.confirmed} confirmed).`,
       `Waitlist: ${stats.waitlist.waiting} waiting now; ${stats.waitlist.refilled} freed slots refilled in this period.`,
       `Patients who joined from other clinics in this period: ${stats.transfers.in}. Moved to other clinics in this period: ${stats.transfers.out}.`,
-      `Moved to other clinics, all time: ${movedTotal}${movedTotal ? ` (${movedOut.map((r) => `${TRANSFER_REASON_LABELS[r._id] ?? "Other"} ${r.count}`).join(", ")})` : ""}.`,
+      `Moved to other clinics, all time: ${movedTotal}.${reasons}`,
       "DOCTORS (bookings, no-show rate, slot use)",
       ...stats.doctors.map((d) => `- ${nameOf(d.name)}: ${d.bookings}, ${percent(d.noShowRate)}, ${percent(d.slotUse)}`),
     ].join("\n");
   },
 });
+
+/** Below this many moves out, Tunji gives no reasons at all. */
+const MIN_FOR_REASONS = 5;
 
 /** Unused codes are open doors into the clinic: Tunji never sees the code itself, only when it was made. */
 const unusedCodes = (clinicId: string) => ({ clinicId, usedBy: null, expiresAt: { $gt: new Date() } });

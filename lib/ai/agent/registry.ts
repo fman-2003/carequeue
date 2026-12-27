@@ -3,14 +3,16 @@ import "server-only";
 import type Anthropic from "@anthropic-ai/sdk";
 import AgentAuditLog, { type AuditOutcome } from "@/lib/models/AgentAuditLog";
 import type { UserRole } from "@/lib/constants";
+import { cutText } from "@/lib/utils/text";
 import { toApiTool, ToolError, type AgentTool, type ToolContext } from "./tool";
 import { PATIENT_TOOLS } from "./tools/patient";
 import { DOCTOR_TOOLS } from "./tools/doctor";
 import { ADMIN_TOOLS } from "./tools/admin";
 import { HELP_TOOLS } from "./tools/help";
 
-/** A tool result longer than this is cut; no tool should come near it. */
+/** A tool result longer than this is cut, and says so; no tool should come near it. */
 const MAX_RESULT_CHARS = 8000;
+const CUT_NOTE = "\n[Result cut short: some items are not shown.]";
 
 const ALL_TOOLS: AgentTool[] = [...PATIENT_TOOLS, ...DOCTOR_TOOLS, ...ADMIN_TOOLS, ...HELP_TOOLS] as AgentTool[];
 
@@ -30,12 +32,18 @@ const API_TOOLS = new Map<UserRole, Anthropic.Tool[]>([...BY_ROLE].map(([role, t
 export const toolsFor = (role: UserRole) => BY_ROLE.get(role) ?? [];
 export const apiToolsFor = (role: UserRole) => API_TOOLS.get(role) ?? [];
 
+/** True if any of these tool calls reads health records (see `readsRecords`). */
+export const readsRecords = (role: UserRole, names: string[]) => toolsFor(role).some((t) => t.readsRecords && names.includes(t.name));
+
 const result = (block: Anthropic.ToolUseBlock, content: string, isError = false): Anthropic.ToolResultBlockParam => ({
   type: "tool_result",
   tool_use_id: block.id,
-  content: content.slice(0, MAX_RESULT_CHARS),
+  content: content.length > MAX_RESULT_CHARS ? cutText(content, MAX_RESULT_CHARS - CUT_NOTE.length) + CUT_NOTE : content,
   ...(isError && { is_error: true }),
 });
+
+/** A tool call that is not run (too many at once). Every call still needs an answer. */
+export const refuseCall = (block: Anthropic.ToolUseBlock, text: string) => result(block, text, true);
 
 /**
  * Runs one tool call from the model. The model's output is untrusted, so:
@@ -57,7 +65,7 @@ export async function runTool(
       role: ctx.user.role,
       clinicId: ctx.user.clinicId,
       tool: block.name.slice(0, 60),
-      input: JSON.stringify(block.input ?? {}).slice(0, 300),
+      input: cutText(JSON.stringify(auditInput(block.input, tool?.freeText)), 300),
       patientId: ctx.touched.patientId,
       outcome,
     });
@@ -91,6 +99,14 @@ export async function runTool(
     return result(block, "That did not work. Please try again in a moment.", true);
   }
   return result(block, content, outcome !== "ok");
+}
+
+/** The input for the audit log, with free-text fields (a question, a name) replaced by their length. */
+function auditInput(input: unknown, freeText: readonly string[] = []) {
+  if (!input || typeof input !== "object") return {};
+  return Object.fromEntries(
+    Object.entries(input).map(([key, value]) => [key, freeText.includes(key) ? `<${String(value).length} chars>` : value]),
+  );
 }
 
 function logAuditFailure(err: unknown) {

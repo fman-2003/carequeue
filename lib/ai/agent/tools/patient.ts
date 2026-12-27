@@ -120,6 +120,7 @@ export const getMyRecord = defineTool({
     "Only works if the patient turned on 'Let Tunji read my health records' in Settings.",
   roles: PATIENT,
   input: z.object({ part: recordPart }),
+  readsRecords: true,
   async run({ part }, ctx) {
     if (!ctx.user.aiConsent) {
       throw new ToolError("The patient has not let Tunji read their health records. They can turn this on in Settings, or open My Records themselves.");
