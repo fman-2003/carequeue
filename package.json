@@ -14,7 +14,7 @@
     "test:run": "vitest run",
     "test:e2e": "playwright test",
     "voice:score": "node --env-file=.env.local scripts/score-voice-clips.mjs",
-    "db:indexes": "node --env-file=.env.local --import tsx lib/db/sync-indexes.ts",
+    "db:indexes": "node --env-file-if-exists=.env.local --import tsx lib/db/sync-indexes.ts",
     "db:phones": "node --env-file=.env.local --import tsx scripts/normalize-phones.ts",
     "whatsapp:templates": "node --env-file=.env.local --import tsx scripts/whatsapp-templates.ts",
     "test:integration": "vitest run --config vitest.integration.config.mts",

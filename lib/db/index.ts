@@ -29,6 +29,11 @@ export async function connectDB() {
         serverSelectionTimeoutMS: 20000, // wait up to 20s to find a server
         socketTimeoutMS: 45000, // wait up to 45s for operations
         family: 4, // force IPv4 — fixes most DNS issues in Nigeria
+        // In production, indexes and collections are made by `npm run db:indexes`
+        // in CI, not at each server start: starts are faster, and the app's
+        // database user needs no rights to change indexes.
+        autoIndex: process.env.NODE_ENV !== "production",
+        autoCreate: process.env.NODE_ENV !== "production",
       })
       .then((m) => {
         console.log("Connected to MongoDB");

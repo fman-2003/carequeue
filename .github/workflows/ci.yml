@@ -1,5 +1,7 @@
 # Checks every pull request into main and every push to main.
 # Deploys are not done here: Vercel builds each push from its GitHub app.
+# After a push to main passes every check, the "indexes" job updates the
+# production database's indexes.
 
 name: CI
 
@@ -113,3 +115,36 @@ jobs:
           name: playwright-report
           path: playwright-report/
           retention-days: 14
+
+  indexes:
+    name: Sync production indexes
+    # Only for a push to main, and only once every other job has passed.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [check, integration, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The secret lives in the "production" environment (Settings > Environments),
+    # so only jobs that name it can read it. Its user may only manage indexes.
+    environment: production
+    # Two pushes in a row: the second sync waits for the first.
+    concurrency:
+      group: db-indexes
+      cancel-in-progress: false
+    env:
+      MONGODB_URI: ${{ secrets.MONGODB_URI_INDEXES }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Check the secret is set
+        run: |
+          if [ -z "$MONGODB_URI" ]; then
+            echo "::error::Add MONGODB_URI_INDEXES to the production environment (see docs/security/database-users.md)."
+            exit 1
+          fi
+      - run: npm run db:indexes
