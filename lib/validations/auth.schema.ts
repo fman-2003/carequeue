@@ -112,5 +112,15 @@ export const resetPasswordSchema = z.object({
   password: passwordSchema,
 });
 
+/** A 6-digit code from the authenticator app, or a backup code (8 letters and digits). */
+export const mfaCodeSchema = z.object({
+  code: z.string().trim().min(6, "Enter the 6-digit code from your app.").max(16, "That code is too long."),
+});
+
+/** Settings: what to do once the current code is checked. */
+export const mfaActionSchema = mfaCodeSchema.extend({
+  action: z.enum(["backup_codes", "new_app"]),
+});
+
 export type SignupInput = z.infer<typeof signupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;

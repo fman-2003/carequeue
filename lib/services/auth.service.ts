@@ -4,7 +4,8 @@ import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
 import Clinic from "@/lib/models/Clinic";
 import InviteCode from "@/lib/models/InviteCode";
-import { signToken } from "@/lib/auth/jwt";
+import { signMfaToken, signToken } from "@/lib/auth/jwt";
+import { isStaff } from "@/lib/constants";
 import { AppError } from "@/lib/security/errors";
 import { SignupInput, LoginInput } from "@/lib/validations/auth.schema";
 import { phoneVariants } from "@/lib/utils/phone";
@@ -29,7 +30,31 @@ export async function isPhoneTaken(phone: string, exceptUserId?: string) {
   return Boolean(await User.exists(filter));
 }
 
-export async function signupUser(data: SignupInput) {
+/**
+ * What a correct password leads to: a session for patients, and for
+ * doctors and admins the code step (set up an authenticator app first, or
+ * enter a code from it). The route turns this into cookies.
+ */
+export type SignInResult =
+  | { token: string; user: Record<string, unknown> }
+  | { mfa: "setup" | "verify"; mfaToken: string };
+
+function signIn(
+  user: { _id: mongoose.Types.ObjectId; email: string; role: string; clinicId?: mongoose.Types.ObjectId | null; sessionVersion?: number; mfaEnabledAt?: Date | null },
+  shown: Record<string, unknown>,
+): SignInResult {
+  const userId = user._id.toString();
+  const sv = user.sessionVersion ?? 0;
+  if (isStaff(user.role)) {
+    return { mfa: user.mfaEnabledAt ? "verify" : "setup", mfaToken: signMfaToken({ userId, sv }) };
+  }
+  return {
+    token: signToken({ userId, email: user.email, role: user.role, clinicId: user.clinicId?.toString(), sv }),
+    user: shown,
+  };
+}
+
+export async function signupUser(data: SignupInput): Promise<SignInResult> {
   await connectDB();
   // Checked before an invite code is claimed, so a refusal uses nothing up.
   if (data.phone && (await isPhoneTaken(data.phone))) {
@@ -88,24 +113,13 @@ export async function signupUser(data: SignupInput) {
       clinicId: claimed?.clinicId ?? null,
     });
 
-    const token = signToken({
-      userId: user._id.toString(),
+    return signIn(user, {
+      id: user._id.toString(),
+      name: user.name,
       email: user.email,
       role: user.role,
-      clinicId: user.clinicId?.toString(),
-      sv: user.sessionVersion ?? 0,
+      clinicId: user.clinicId?.toString() ?? null,
     });
-
-    return {
-      token,
-      user: {
-        id: user._id.toString(),
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        clinicId: user.clinicId?.toString() ?? null,
-      },
-    };
   } catch (err: unknown) {
     // Release the invite code if account creation failed, otherwise a
     // duplicate-email attempt permanently consumes a valid code.
@@ -133,7 +147,7 @@ function releaseInviteCode(code: string, userId: mongoose.Types.ObjectId, expire
   );
 }
 
-export async function loginUser(data: LoginInput) {
+export async function loginUser(data: LoginInput): Promise<SignInResult> {
   await connectDB();
 
   const user = await User.findOne({ email: data.email }).select("+password");
@@ -150,25 +164,14 @@ export async function loginUser(data: LoginInput) {
     throw new AppError("Invalid email or password", 401);
   }
 
-  const token = signToken({
-    userId: user._id.toString(),
+  return signIn(user, {
+    id: user._id.toString(),
+    name: user.name,
     email: user.email,
     role: user.role,
-    clinicId: user.clinicId?.toString(),
-    sv: user.sessionVersion ?? 0,
+    clinicId: user.clinicId?.toString() ?? null,
+    // Seeds the app bar avatar on the first paint after login, before
+    // the dashboard's own session fetch resolves.
+    profilePicture: user.profilePicture ?? null,
   });
-
-  return {
-    token,
-    user: {
-      id: user._id.toString(),
-      name: user.name,
-      email: user.email,
-      role: user.role,
-      clinicId: user.clinicId?.toString() ?? null,
-      // Seeds the app bar avatar on the first paint after login, before
-      // the dashboard's own session fetch resolves.
-      profilePicture: user.profilePicture ?? null,
-    },
-  };
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticate, assertSameOrigin, requireRole } from "@/lib/auth/middleware";
-import { signToken } from "@/lib/auth/jwt";
+import { reissueToken } from "@/lib/auth/jwt";
 import { setSessionCookie } from "@/lib/auth/session";
 import { clinicTransferSchema } from "@/lib/validations/clinic-transfer.schema";
 import { getTransferStatus, transferClinic } from "@/lib/services/clinic-transfer.service";
@@ -49,13 +49,7 @@ export async function POST(req: NextRequest) {
 
     // The clinic is a claim in the session token, so the cookie is
     // re-issued with the new one.
-    const token = signToken({
-      userId: payload.userId,
-      email: payload.email,
-      role: payload.role,
-      clinicId: parsed.data.toClinicId,
-      sv: payload.sv,
-    });
+    const token = reissueToken(payload, { clinicId: parsed.data.toClinicId });
     return setSessionCookie(NextResponse.json(result), token);
   } catch (err) {
     return handleServiceError("users/clinic/transfer POST", err, 400);

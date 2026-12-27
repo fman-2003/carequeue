@@ -12,6 +12,7 @@ import { DataCard } from "@/components/dashboard/DataCard";
 import { PreferredDoctorCard } from "@/components/doctor/PreferredDoctorCard";
 import { noDoctorNote } from "@/components/doctor/PrivacyNote";
 import { ScheduleCard } from "@/components/doctor/ScheduleCard";
+import { TwoStepCard } from "@/components/auth/TwoStepCard";
 import { Field, PasswordChecklist, PasswordInput, passwordRules } from "@/components/forms/fields";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -24,7 +25,8 @@ import { TRANSFER_RULES, type Language } from "@/lib/constants";
  * Account settings. Patients: their clinic (set once, then changed through
  * the guarded flow), their doctor (a request the doctor answers) and
  * whether Tunji may read their records. Doctors: their clinic, read-only,
- * and their own days and hours. Everyone: Tunji's language and password.
+ * and their own days and hours. Doctors and admins: two-step sign-in.
+ * Everyone: Tunji's language and password.
  */
 
 type Me = {
@@ -67,6 +69,7 @@ export default function SettingsPage() {
         </>
       )}
       <PasswordCard />
+      {(role === "doctor" || role === "admin") && <TwoStepCard />}
     </div>
   );
 }

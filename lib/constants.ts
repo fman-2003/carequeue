@@ -7,6 +7,10 @@
 export const ROLES = ["admin", "doctor", "patient"] as const;
 export type UserRole = (typeof ROLES)[number];
 
+/** Roles that must sign in with a second step (an authenticator app code) and get shorter sessions. */
+export const STAFF_ROLES: readonly UserRole[] = ["doctor", "admin"];
+export const isStaff = (role: string) => (STAFF_ROLES as readonly string[]).includes(role);
+
 /** English or Yoruba, for Tunji (the AI assistant) only. Notifications and the rest of the app are in English. */
 export const LANGUAGES = ["en", "yo"] as const;
 export type Language = (typeof LANGUAGES)[number];

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loginSchema } from "@/lib/validations/auth.schema";
 import { loginUser } from "@/lib/services/auth.service";
-import { setSessionCookie } from "@/lib/auth/session";
+import { signInResponse } from "@/lib/auth/session";
 import { assertSameOrigin } from "@/lib/auth/middleware";
 import {
   enforceRateLimit,
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
     );
     if (accountLimited) return accountLimited;
 
-    const { token, user } = await loginUser(parsed.data);
+    const result = await loginUser(parsed.data);
 
     // A successful sign-in clears the counters so a user who mistyped
     // twice is not locked out of their own account.
@@ -55,10 +55,10 @@ export async function POST(req: NextRequest) {
     /**
      * The token goes back as an httpOnly cookie, not in the JSON body.
      * The client never holds it, so it cannot be read by injected script
-     * or leaked through localStorage.
+     * or leaked through localStorage. Doctors and admins get the code
+     * step first (lib/services/mfa.service.ts).
      */
-    const response = NextResponse.json({ user }, { status: 200 });
-    return setSessionCookie(response, token);
+    return signInResponse(result, 200);
   } catch (error) {
     return handleServiceError("auth/login", error, 401);
   }

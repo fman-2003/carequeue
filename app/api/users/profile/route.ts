@@ -4,7 +4,7 @@ import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
 import { forgetChats } from "@/lib/models/ChatSession";
 import { z } from "zod";
-import { signToken } from "@/lib/auth/jwt";
+import { reissueToken } from "@/lib/auth/jwt";
 import { setSessionCookie } from "@/lib/auth/session";
 import { validateAvatar } from "@/lib/security/fileValidation";
 import { uploadAvatar } from "@/lib/services/storage.service";
@@ -158,13 +158,7 @@ export async function PATCH(req: NextRequest) {
     // The email is a token claim, so changing it re-issues the session
     // cookie rather than handing a token back to client script.
     if (parsed.data.email && parsed.data.email !== payload.email) {
-      const token = signToken({
-        userId: payload.userId,
-        email: parsed.data.email,
-        role: payload.role,
-        clinicId: payload.clinicId,
-        sv: payload.sv,
-      });
+      const token = reissueToken(payload, { email: parsed.data.email });
 
       return setSessionCookie(NextResponse.json({ user }), token);
     }

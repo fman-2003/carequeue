@@ -4,7 +4,7 @@ import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { signToken } from "@/lib/auth/jwt";
+import { reissueToken } from "@/lib/auth/jwt";
 import { endAllSessions } from "@/lib/auth/sessionVersion";
 import { setSessionCookie } from "@/lib/auth/session";
 import { sendEmail } from "@/lib/notifications/email";
@@ -96,13 +96,7 @@ export async function PATCH(req: NextRequest) {
      * new version, so the person stays signed in here.
      */
     const sv = await endAllSessions(payload.userId);
-    const token = signToken({
-      userId: payload.userId,
-      email: payload.email,
-      role: payload.role,
-      clinicId: payload.clinicId,
-      sv,
-    });
+    const token = reissueToken(payload, { sv });
 
     // Tell the owner by email, in case it was not them.
     after(() => sendEmail(passwordChangedEmail(user.email, user.name)));

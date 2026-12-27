@@ -35,6 +35,14 @@ export interface IUser extends Document {
   sessionVersion: number;
   passwordResetHash?: string;
   passwordResetExpires?: Date;
+  /** Two-step sign-in (doctors and admins). See lib/services/mfa.service.ts. */
+  mfaSecret?: string | null;
+  mfaPendingSecret?: string | null;
+  mfaEnabledAt?: Date | null;
+  mfaLastStep: number;
+  mfaBackupCodes: string[];
+  mfaFailures: number;
+  mfaLockedUntil?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 
@@ -117,6 +125,21 @@ const UserSchema = new Schema<IUser>(
      */
     passwordResetHash: { type: String, select: false, index: { sparse: true } },
     passwordResetExpires: { type: Date, select: false },
+    /**
+     * Two-step sign-in. The authenticator secret is stored encrypted
+     * (lib/security/fieldEncryption.ts) and backup codes only as SHA-256
+     * hashes. None of these leave the server.
+     */
+    mfaSecret: { type: String, default: null, select: false },
+    /** A secret shown during setup, until the first code proves the app has it. */
+    mfaPendingSecret: { type: String, default: null, select: false },
+    mfaEnabledAt: { type: Date, default: null },
+    /** The last time step used: a code from that step or earlier is refused, so no code works twice. */
+    mfaLastStep: { type: Number, default: 0, select: false },
+    mfaBackupCodes: { type: [String], default: [], select: false },
+    /** Wrong codes in a row, and the lock they lead to. */
+    mfaFailures: { type: Number, default: 0, select: false },
+    mfaLockedUntil: { type: Date, default: null, select: false },
   },
   { timestamps: true },
 );
@@ -133,6 +156,7 @@ UserSchema.set("toJSON", {
     delete plain.password;
     delete plain.passwordResetHash;
     delete plain.passwordResetExpires;
+    for (const key of ["mfaSecret", "mfaPendingSecret", "mfaLastStep", "mfaBackupCodes", "mfaFailures", "mfaLockedUntil"]) delete plain[key];
     delete plain.__v;
     return plain;
   },
