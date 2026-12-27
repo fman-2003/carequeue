@@ -196,7 +196,7 @@ export const PRODUCT = {
       },
       {
         name: "Remind",
-        note: "A reminder goes out before the visit. Patients likely to miss get an extra check-in.",
+        note: "A reminder goes out the evening before the visit. Patients likely to miss get an extra check-in.",
       },
       {
         name: "Refill",
@@ -250,7 +250,7 @@ export const PRODUCT = {
       {
         topic: "WhatsApp",
         q: "What messages will I get on WhatsApp?",
-        a: "A message when you book and when the doctor confirms, a reminder before your visit, and offers of earlier slots if you join a waitlist. Each message has a Cancel button if you cannot come.",
+        a: "A message when you book and when the doctor confirms, a reminder the evening before your visit, and offers of earlier slots if you join a waitlist. Each message has a Cancel button if you cannot come.",
       },
       {
         topic: "Records",

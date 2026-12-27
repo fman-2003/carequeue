@@ -34,6 +34,7 @@ const AppointmentSchema = new Schema<IAppointment>(
     reason: { type: String, trim: true, maxlength: 500 },
     status: { type: String, enum: APPOINTMENT_STATUSES, default: "pending" },
     noShowRisk: { type: Number, min: 0, max: 1 },
+    /** Set when the evening-before reminder is claimed, so it goes out once (lib/services/reminder.service.ts). */
     reminderSent: { type: Boolean, default: false },
   },
   { timestamps: true },
@@ -55,6 +56,8 @@ AppointmentSchema.pre("validate", function () {
 AppointmentSchema.index({ clinicId: 1, startsAt: -1, _id: -1 });
 AppointmentSchema.index({ doctorId: 1, startsAt: -1, _id: -1 });
 AppointmentSchema.index({ patientId: 1, startsAt: -1, _id: -1 });
+// Reminders: only confirmed visits still waiting for one, so the index stays small.
+AppointmentSchema.index({ date: 1 }, { partialFilterExpression: { status: "confirmed", reminderSent: false } });
 
 /**
  * Double-booking guards. A partial unique index only applies to documents

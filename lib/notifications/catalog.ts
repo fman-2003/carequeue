@@ -63,6 +63,15 @@ export const CATALOG = {
     link: "/dashboard/appointments",
     whatsapp: true,
   },
+  /** Sent the evening before each confirmed visit (the visit-reminders cron job). */
+  visit_reminder: {
+    kind: "info",
+    title: "Visit tomorrow",
+    body: "Hello {name}, this is a reminder of your visit with Dr. {doctor} at {clinic} on {day} at {time}. If you cannot come, please cancel so another patient can have the time.",
+    actions: [CANCEL_VISIT],
+    link: "/dashboard/appointments",
+    whatsapp: true,
+  },
   high_risk_check_in: {
     kind: "info",
     title: "Checking in",
@@ -167,6 +176,11 @@ export const CATALOG = {
 } as const satisfies Record<string, Entry>;
 
 export type NotificationType = keyof typeof CATALOG;
+
+/** The types that have buttons. Each one needs a handler (lib/services/notification-actions.ts); the compiler checks it. */
+export type AnswerableType = {
+  [K in NotificationType]: (typeof CATALOG)[K] extends { actions: readonly unknown[] } ? K : never;
+}[NotificationType];
 export type CatalogEntry = Entry;
 
 /** One entry, with its optional fields typed. */

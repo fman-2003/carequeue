@@ -8,7 +8,7 @@ import { expireOffer, respondToWaitlist } from "@/lib/services/waitlist.service"
 import { expireDoctorRequests, respondToDoctorRequest } from "@/lib/services/doctor-request.service";
 import { runInBackground } from "@/lib/utils/background";
 import { formatMoment } from "@/lib/utils/time";
-import type { Channel, NotificationType } from "@/lib/notifications/catalog";
+import type { AnswerableType, Channel, NotificationType } from "@/lib/notifications/catalog";
 
 /**
  * The one way a notification's button is answered, from the app or from
@@ -32,7 +32,8 @@ const cancelVisit = async ({ user, refId, via }: Answer) => {
 };
 
 /** What each button does, by notification type. */
-const HANDLERS: Partial<Record<NotificationType, (answer: Answer) => Promise<string>>> = {
+// Every type with buttons must be listed: leaving one out is a type error, not a broken button.
+const HANDLERS: Record<AnswerableType, (answer: Answer) => Promise<string>> = {
   appointment_request: async ({ user, refId, action, via }) => {
     const next = action === "CONFIRM" ? "confirmed" : "cancelled";
     await changeStatusAsDoctor(refId, { userId: user._id, clinicId: user.clinicId }, next, via);
@@ -41,6 +42,7 @@ const HANDLERS: Partial<Record<NotificationType, (answer: Answer) => Promise<str
   appointment_booked: cancelVisit,
   appointment_confirmed: cancelVisit,
   high_risk_check_in: cancelVisit,
+  visit_reminder: cancelVisit,
   waitlist_offer: async ({ user, refId, action, via }) =>
     (await respondToWaitlist(refId, user._id, action as "ACCEPT" | "DECLINE", via)).message,
   doctor_request: async ({ user, refId, action, via, reason }) =>
@@ -85,7 +87,8 @@ export async function respondToNotification(
     throw new AppError(`${what} ended at ${formatMoment(item.expiresAt)}.`, 410);
   }
 
-  const handler = HANDLERS[item.type];
+  // Types without buttons have no handler: the lookup reads them as undefined.
+  const handler = (HANDLERS as Partial<Record<NotificationType, (answer: Answer) => Promise<string>>>)[item.type];
   if (!handler || !item.ref) throw new AppError("This notification has nothing to answer.", 400);
 
   const user = { _id: userId, role: found.role, clinicId: found.clinicId ? String(found.clinicId) : null };

@@ -1,31 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cleanUpWaitlist } from "@/lib/services/waitlist.service";
 import { expireDoctorRequests } from "@/lib/services/doctor-request.service";
-import { safeCompare } from "@/lib/security/secrets";
+import { rejectUnlessCron } from "@/lib/security/cron";
 import { handleRouteError } from "@/lib/security/errors";
 
 export async function GET(req: NextRequest) {
-  /**
-   * Vercel Cron authenticates with a shared secret.
-   *
-   * Two problems with the previous check. It interpolated the secret into
-   * a template string, so if CRON_SECRET was unset the expected header
-   * became the literal "Bearer undefined" — which anyone can send. And
-   * `!==` on strings returns as soon as bytes differ, leaking the secret
-   * a byte at a time to a patient attacker.
-   */
-  const expected = process.env.CRON_SECRET;
-
-  if (!expected) {
-    console.error("[cron/cleanup-waitlist] CRON_SECRET is not configured");
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const authHeader = req.headers.get("authorization") ?? "";
-
-  if (!safeCompare(authHeader, `Bearer ${expected}`)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = rejectUnlessCron(req, "cleanup-waitlist");
+  if (denied) return denied;
 
   try {
     // Expires offers past their 45 minutes (passing the slot on), and drops

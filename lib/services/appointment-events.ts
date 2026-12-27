@@ -25,7 +25,8 @@ export type AppointmentLike = {
 };
 
 
-async function loadParties(appt: AppointmentLike) {
+/** The patient, the doctor and the values every visit notification fills in. */
+export async function loadParties(appt: AppointmentLike) {
   await connectDB();
   const [patient, doctor, clinic] = await Promise.all([
     User.findById(appt.patientId).select(NOTIFY_FIELDS).lean<Contact>(),

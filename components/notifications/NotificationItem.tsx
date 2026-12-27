@@ -34,6 +34,7 @@ const ICONS: Record<NotificationType, LucideIcon> = {
   appointment_request: CalendarPlus,
   appointment_booked: CalendarClock,
   appointment_confirmed: CalendarCheck,
+  visit_reminder: CalendarClock,
   high_risk_check_in: CalendarClock,
   appointment_cancelled_patient: CalendarX,
   appointment_cancelled_doctor: CalendarX,

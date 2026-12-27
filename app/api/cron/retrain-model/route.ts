@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { trainModel } from "@/lib/services/prediction.service";
-import { safeCompare } from "@/lib/security/secrets";
+import { rejectUnlessCron } from "@/lib/security/cron";
 import { handleRouteError } from "@/lib/security/errors";
 
 /**
@@ -19,19 +19,8 @@ import { handleRouteError } from "@/lib/security/errors";
 export const maxDuration = 300;
 
 export async function GET(req: NextRequest) {
-  const expected = process.env.CRON_SECRET;
-
-  if (!expected) {
-    console.error("[cron/retrain-model] CRON_SECRET is not configured");
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  // Constant-time comparison, and it fails closed when the secret is
-  // missing rather than matching the literal "Bearer undefined".
-  const authHeader = req.headers.get("authorization") ?? "";
-  if (!safeCompare(authHeader, `Bearer ${expected}`)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = rejectUnlessCron(req, "retrain-model");
+  if (denied) return denied;
 
   try {
     const result = await trainModel();
