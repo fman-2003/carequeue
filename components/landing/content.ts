@@ -24,7 +24,7 @@ export const NAV_LINKS = [
 export const HERO = {
   eyebrow: "Clinic booking for Nigeria",
   title: ["Book ahead.", "Skip the queue."],
-  body: "Pick a doctor and a time from your phone, in English or Yorùbá. CareQueue reminds you on WhatsApp, and your records follow you to any clinic on CareQueue.",
+  body: "Pick a doctor and a time from your phone, or ask Tunji in English or Yorùbá. CareQueue reminds you on WhatsApp, and your records follow you to any clinic on CareQueue.",
   chips: ["Skip the queue", "Records that follow you", "Chats in Yorùbá"],
 };
 
@@ -34,7 +34,7 @@ export const WHY = {
   tags: [
     "Book ahead",
     "WhatsApp reminders",
-    "English and Yorùbá",
+    "Tunji in English and Yorùbá",
     "Voice notes",
     "Waitlist",
     "One record",
@@ -245,7 +245,7 @@ export const PRODUCT = {
       {
         topic: "Language",
         q: "Can I use CareQueue in Yorùbá?",
-        a: "Yes. Switch Tunji to Yorùbá and it reads and replies in Yorùbá. Voice notes work in English only, so in Yorùbá please type.",
+        a: "Tunji, the assistant, can. Switch Tunji to Yorùbá and it reads and replies in Yorùbá. Voice notes work in English only, so in Yorùbá please type. The rest of the app and the notifications are in English.",
       },
       {
         topic: "WhatsApp",

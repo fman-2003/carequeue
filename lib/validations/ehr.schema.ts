@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SEXES } from "@/lib/constants";
 
 /**
  * Every free-text field carries an explicit maximum.
@@ -36,7 +37,7 @@ export const medicalProfileSchema = z.object({
     .optional(),
   genotype: z.enum(["AA", "AS", "SS", "AC", "SC"]).optional(),
   dateOfBirth: z.string().datetime().optional(),
-  gender: z.enum(["male", "female", "other"]).optional(),
+  gender: z.enum(SEXES).optional(),
   height: z.number().min(0).max(300).optional(),
   weight: z.number().min(0).max(700).optional(),
   allergies: z.array(shortText()).max(100).optional(),

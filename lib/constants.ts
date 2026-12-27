@@ -7,9 +7,13 @@
 export const ROLES = ["admin", "doctor", "patient"] as const;
 export type UserRole = (typeof ROLES)[number];
 
-/** English or Yoruba, for the AI assistant and notifications. */
+/** English or Yoruba, for Tunji (the AI assistant) only. Notifications and the rest of the app are in English. */
 export const LANGUAGES = ["en", "yo"] as const;
 export type Language = (typeof LANGUAGES)[number];
+
+/** The sex field of the health profile. */
+export const SEXES = ["male", "female"] as const;
+export type Sex = (typeof SEXES)[number];
 
 /**
  * What a Tunji button can do. Tunji only offers; the user taps the button,

@@ -16,7 +16,7 @@ No. Tunji never diagnoses, prescribes or changes a medicine or a dose. Only a li
 Tunji reads a patient's health record only if the patient turns it on in Settings, under "Tunji and your health records". It is off by default, and you can turn it off at any time; that also clears your chat with Tunji. While it is off, Tunji cannot read your record for you or for your doctor. Tunji never shows a patient the doctor's private notes.
 
 ## Languages and voice notes
-Tunji can chat in English or Yorùbá. Choose the language in Settings. Voice notes work in English only, so in Yorùbá please type.
+Tunji can chat in English or Yorùbá. Choose the language in Settings. Voice notes work in English only, so in Yorùbá please type. The language setting is for Tunji only: the rest of the app and all notifications are in English.
 
 ## How many messages can I send?
 You can send Tunji up to 40 messages a day and 30 an hour. "New chat" clears the conversation but does not reset the daily count.

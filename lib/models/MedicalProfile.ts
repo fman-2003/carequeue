@@ -1,11 +1,12 @@
 import mongoose, { Schema, Document } from "mongoose";
+import { SEXES, type Sex } from "@/lib/constants";
 
 export interface IMedicalProfile extends Document {
   patientId: mongoose.Types.ObjectId;
   bloodGroup?: "A+" | "A-" | "B+" | "B-" | "AB+" | "AB-" | "O+" | "O-";
   genotype?: "AA" | "AS" | "SS" | "AC" | "SC";
   dateOfBirth?: Date;
-  gender?: "male" | "female";
+  gender?: Sex;
   height?: number;
   weight?: number;
   allergies: string[];
@@ -49,7 +50,7 @@ const MedicalProfileSchema = new Schema<IMedicalProfile>(
     dateOfBirth: { type: Date },
     gender: {
       type: String,
-      enum: ["male", "female"],
+      enum: SEXES,
     },
     height: { type: Number, min: 0 },
     weight: { type: Number, min: 0 },
