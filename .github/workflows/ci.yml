@@ -30,6 +30,8 @@ env:
   MONGODB_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
   NEXT_PUBLIC_APP_URL: http://127.0.0.1:3001
   NOTIFICATIONS_DISABLED: "1"
+  # 32 bytes, base64: encrypts visit notes in the test databases only.
+  FIELD_ENCRYPTION_KEY: dGVzdC1vbmx5LWtleS1mb3ItY2FyZXF1ZXVlLXRlc3Q=
   NEXT_TELEMETRY_DISABLED: "1"
 
 jobs:

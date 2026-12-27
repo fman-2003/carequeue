@@ -16,6 +16,7 @@
     "voice:score": "node --env-file=.env.local scripts/score-voice-clips.mjs",
     "db:indexes": "node --env-file-if-exists=.env.local --import tsx lib/db/sync-indexes.ts",
     "db:phones": "node --env-file=.env.local --import tsx scripts/normalize-phones.ts",
+    "db:encrypt": "node --env-file-if-exists=.env.local --import tsx scripts/encrypt-visit-records.ts",
     "whatsapp:templates": "node --env-file=.env.local --import tsx scripts/whatsapp-templates.ts",
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "eval:yoruba": "node --env-file=.env.local --import tsx scripts/yoruba-eval.ts",

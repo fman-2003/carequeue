@@ -81,6 +81,8 @@ async function main() {
     return;
   }
   process.env.NOTIFICATIONS_DISABLED = "1";
+  // The database is thrown away at the end, so any key will do.
+  process.env.FIELD_ENCRYPTION_KEY ??= (await import("node:crypto")).randomBytes(32).toString("base64");
   const uri = process.env.MONGODB_URI;
   if (!uri) throw new Error("MONGODB_URI is not set");
   if (process.env.NODE_ENV === "production") throw new Error("Refusing to run in production");
