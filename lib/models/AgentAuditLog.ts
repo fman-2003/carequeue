@@ -7,7 +7,7 @@ export type AuditOutcome = (typeof AUDIT_OUTCOMES)[number];
  * One row per tool call Tunji makes: who asked, which tool, what it was
  * given and how it ended. The app only ever adds rows; no code path edits
  * or deletes them. No medical text is stored here, only ids and the input.
- * There is no TTL: audit rows are kept.
+ * Rows are deleted after a year, like the record access log patients see.
  */
 export interface IAgentAuditLog {
   userId: mongoose.Types.ObjectId;
@@ -36,6 +36,9 @@ const AgentAuditLogSchema = new Schema<IAgentAuditLog>(
 );
 
 AgentAuditLogSchema.index({ userId: 1, createdAt: -1 });
+/** TTL: MongoDB deletes each row a year after it was written. */
+export const AUDIT_KEEP_SECONDS = 365 * 24 * 60 * 60;
+AgentAuditLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: AUDIT_KEEP_SECONDS });
 AgentAuditLogSchema.index({ patientId: 1, createdAt: -1 }, { partialFilterExpression: { patientId: { $type: "objectId" } } });
 
 export default (mongoose.models.AgentAuditLog as mongoose.Model<IAgentAuditLog>) ||

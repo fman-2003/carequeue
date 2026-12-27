@@ -156,6 +156,14 @@ export const CATALOG = {
     link: "/dashboard/my-patients",
     whatsapp: false,
   },
+  /** Tunji's fixed emergency rules matched a patient's message. The message itself is never included. */
+  patient_urgent: {
+    kind: "info",
+    title: "Urgent: check on a patient",
+    body: "Tunji flagged a message from your patient {patient} as a possible emergency at {time}. Please contact them now.",
+    link: "/dashboard/my-patients",
+    whatsapp: false,
+  },
 } as const satisfies Record<string, Entry>;
 
 export type NotificationType = keyof typeof CATALOG;

@@ -6,6 +6,7 @@ import ChatSession, {
   CHAT_HISTORY_LIMIT,
   CHAT_REF_LIMIT,
   chatSessionTtl,
+  forgetChats,
 } from "@/lib/models/ChatSession";
 import Clinic from "@/lib/models/Clinic";
 import User from "@/lib/models/User";
@@ -15,6 +16,7 @@ import { buildActions, type ChatAction } from "@/lib/ai/agent/actions";
 import { apiToolsFor, runTool } from "@/lib/ai/agent/registry";
 import { contextBlock, systemRules } from "@/lib/ai/agent/prompt";
 import { isTunjiEnabled } from "@/lib/ai/agent/killSwitch";
+import { alertDoctors, emergencyText, findEmergency } from "@/lib/ai/agent/emergency";
 import type { AgentUser } from "@/lib/ai/agent/tool";
 import { AppError } from "@/lib/security/errors";
 import { lagosToday } from "@/lib/utils/time";
@@ -40,6 +42,9 @@ export type ChatTurn = {
   message: string;
   /** The small per-user prompt block (contextBlock). */
   context: string;
+  /** Set when fixed rules found a possible emergency in a patient's message: the language of the help text. */
+  emergency: Language | null;
+  clinic: { name: string; phone?: string | null } | null;
   history: Anthropic.MessageParam[];
   refs: RefBook;
 };
@@ -60,8 +65,13 @@ type UserRow = {
  * this point arrive inside the stream.
  */
 export async function prepareChatTurn(viewer: Viewer, input: { message: string; language: Language }): Promise<ChatTurn> {
+  // Found before anything can refuse the message, so the fixed emergency help is shown even then.
+  const emergency = viewer.role === "patient" ? findEmergency(input.message) : null;
+  const refuse = (message: string, status: number) =>
+    new AppError(emergency ? `${emergencyText(emergency, null, false)}${message}` : message, status);
+
   if (!(await isTunjiEnabled())) {
-    throw new AppError("Tunji is switched off for now. Everything else in CareQueue still works.", 503);
+    throw refuse("Tunji is switched off for now. Everything else in CareQueue still works.", 503);
   }
   await connectDB();
 
@@ -73,7 +83,7 @@ export async function prepareChatTurn(viewer: Viewer, input: { message: string; 
   if (found.role !== viewer.role || !ROLES.includes(found.role)) throw new AppError("Please sign in again.", 401);
 
   const clinicId = found.clinicId ? String(found.clinicId) : null;
-  const clinic = clinicId ? await Clinic.findById(clinicId).select("name").lean<{ name: string }>() : null;
+  const clinic = clinicId ? await Clinic.findById(clinicId).select("name phone").lean<{ name: string; phone?: string | null }>() : null;
   const user: AgentUser = {
     userId: String(found._id),
     role: found.role,
@@ -108,7 +118,7 @@ export async function prepareChatTurn(viewer: Viewer, input: { message: string; 
     { returnDocument: "after" },
   ).lean();
   if (!session) {
-    throw new AppError(`You have reached today's limit for Tunji (${CHAT_DAILY_LIMIT} messages). Please try again tomorrow.`, 429);
+    throw refuse(`You have reached today's limit for Tunji (${CHAT_DAILY_LIMIT} messages). Please try again tomorrow.`, 429);
   }
 
   let history: Anthropic.MessageParam[] = session.messages.map(({ role, content }) => ({ role, content }));
@@ -127,7 +137,16 @@ export async function prepareChatTurn(viewer: Viewer, input: { message: string; 
     sessionId: session._id,
     user,
     message: input.message,
-    context: contextBlock({ role: user.role, firstName: found.name.split(" ")[0], clinicName: clinic?.name ?? null, language: input.language }),
+    context: contextBlock({
+      role: user.role,
+      firstName: found.name.split(" ")[0],
+      clinicName: clinic?.name ?? null,
+      clinicPhone: clinic?.phone ?? null,
+      language: input.language,
+      emergencyShown: Boolean(emergency),
+    }),
+    emergency,
+    clinic,
     history,
     refs: new RefBook(refs, session.refSeq ?? 0),
   };
@@ -167,6 +186,15 @@ export async function* streamChatReply(turn: ChatTurn, signal?: AbortSignal): As
   };
 
   try {
+    // Fixed emergency help first, before the model says anything, and an alert to the patient's doctor.
+    if (turn.emergency) {
+      const told = await alertDoctors(turn.user, turn.sessionId).catch((err) => {
+        console.error("[tunji] emergency alert failed", err instanceof Error ? err.name : "unknown");
+        return false;
+      });
+      yield show(emergencyText(turn.emergency, turn.clinic, told));
+    }
+
     for (let round = 0; ; round++) {
       const lastRound = round >= MAX_TOOL_ROUNDS;
       stream = anthropic().messages.stream(
@@ -276,5 +304,5 @@ async function saveTurn(turn: ChatTurn, reply: string | null, usage: Usage) {
 /** "New chat": forgets today's messages and refs. The daily counts stay. */
 export async function clearChat(viewer: Viewer) {
   await connectDB();
-  await ChatSession.updateOne({ userId: viewer.userId, day: lagosToday() }, { $set: { messages: [], refs: [] } });
+  await forgetChats(viewer.userId);
 }

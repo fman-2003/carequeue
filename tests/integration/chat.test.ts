@@ -2,7 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import mongoose from "mongoose";
 import AgentAuditLog from "@/lib/models/AgentAuditLog";
 import Appointment from "@/lib/models/Appointment";
-import ChatSession, { CHAT_DAILY_LIMIT, CHAT_DAILY_TOKENS } from "@/lib/models/ChatSession";
+import ChatSession, { CHAT_DAILY_LIMIT, CHAT_DAILY_TOKENS, forgetChats } from "@/lib/models/ChatSession";
 import ClinicTransfer from "@/lib/models/ClinicTransfer";
 import DoctorRequest from "@/lib/models/DoctorRequest";
 import HelpChunk from "@/lib/models/HelpChunk";
@@ -581,6 +581,60 @@ describe("actions: Tunji offers, the user taps", () => {
     );
     expect(toolResults(0).every((r) => r.is_error && r.content.includes("not available"))).toBe(true);
     expect(await AgentAuditLog.countDocuments({ role: "patient", outcome: "denied" })).toBe(3);
+  });
+});
+
+describe("emergencies", () => {
+  it("shows fixed help before the model, alerts the patient's doctors once, and never sends them the message", async () => {
+    const patient = world.patients[2];
+    const { events } = await ask(patient, "I have chest pain and I feel dizzy", { text: ["I am sorry you feel this way."] });
+    const first = events[0];
+    expect(first).toMatchObject({ type: "text", text: expect.stringContaining("call 112") });
+    expect(first.type === "text" && first.text).toContain("Clinic A, +2340000000001");
+    expect(first.type === "text" && first.text).toContain("let your doctor know");
+    expect(model.stream.mock.calls[0][0].system[1].text).toContain("SAFETY:");
+
+    // No preferred doctor: every doctor at the clinic is told, without the message text.
+    const alerts = await Notification.find({ type: "patient_urgent" }).lean();
+    expect(alerts.map((a) => String(a.userId)).sort()).toEqual([world.doctorA1.userId, world.doctorA2.userId].sort());
+    expect(alerts.every((a) => a.body.includes("Patient 3") && !a.body.includes("chest"))).toBe(true);
+    expect(await AgentAuditLog.countDocuments({ tool: "emergency_alert", userId: patient.userId })).toBe(1);
+
+    // A second message soon after does not alert again.
+    model.stream.mockReset();
+    await ask(patient, "The chest pain is worse", { text: ["Please go now."] });
+    expect(await Notification.countDocuments({ type: "patient_urgent" })).toBe(2);
+    await Notification.deleteMany({ type: "patient_urgent" });
+  });
+
+  it("alerts only the patient's own doctor when they have one", async () => {
+    const patient = world.patients[1];
+    await User.updateOne({ _id: patient.userId }, { preferredDoctorId: world.doctorA2.userId });
+    await ask(patient, "Mi ò lè mí", { text: ["..."] });
+    const alerts = await Notification.find({ type: "patient_urgent" }).lean();
+    expect(alerts.map((a) => String(a.userId))).toEqual([world.doctorA2.userId]);
+    await User.updateOne({ _id: patient.userId }, { preferredDoctorId: null });
+    await Notification.deleteMany({ type: "patient_urgent" });
+  });
+
+  it("does not flag doctors, who talk about symptoms as part of their work", async () => {
+    const { events } = await ask(world.doctorA1, "Which of my patients had chest pain?", { text: ["Let me check."] });
+    expect(events[0]).toMatchObject({ type: "text", text: "Let me check." });
+    expect(await Notification.countDocuments({ type: "patient_urgent" })).toBe(0);
+  });
+
+  it("still shows the fixed help when Tunji is switched off", async () => {
+    await Setting.create({ _id: "tunji", enabled: false });
+    resetKillSwitchCache();
+    const refused = prepareChatTurn(world.patients[0], { message: "my baby is not breathing", language: "en" });
+    await expect(refused).rejects.toMatchObject({ status: 503, message: expect.stringContaining("call 112") });
+  });
+
+  it("forgets a patient's chat when they withdraw consent", async () => {
+    const patient = world.patients[0];
+    await ask(patient, "Hello", { tools: [{ name: "get_my_appointments", input: { when: "upcoming" } }] }, { text: ["Hi"] });
+    await forgetChats(patient.userId);
+    expect(await ChatSession.findOne({ userId: patient.userId }).lean()).toMatchObject({ messages: [], refs: [], turns: 1 });
   });
 });
 

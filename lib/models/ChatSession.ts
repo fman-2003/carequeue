@@ -58,6 +58,8 @@ export interface IChatSession extends Document {
   refs: IChatRef[];
   /** The number of the last ref handed out. */
   refSeq: number;
+  /** When doctors were last alerted about a possible emergency in this chat. */
+  alertedAt: Date | null;
   usage: {
     inputTokens: number;
     outputTokens: number;
@@ -100,6 +102,7 @@ const ChatSessionSchema = new Schema<IChatSession>(
       },
     ],
     refSeq: { type: Number, default: 0 },
+    alertedAt: { type: Date, default: null },
     usage: {
       inputTokens: { type: Number, default: 0 },
       outputTokens: { type: Number, default: 0 },
@@ -116,5 +119,14 @@ ChatSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const chatSessionTtl = () => new Date(Date.now() + SESSION_TTL_MS);
 
-export default (mongoose.models.ChatSession as mongoose.Model<IChatSession>) ||
+const ChatSession = (mongoose.models.ChatSession as mongoose.Model<IChatSession>) ||
   mongoose.model<IChatSession>("ChatSession", ChatSessionSchema);
+export default ChatSession;
+
+/**
+ * Forgets what a user's chats said (messages and refs) but keeps the
+ * day's counts, so "New chat" cannot reset the daily caps. Used by New
+ * chat and when a patient withdraws AI consent.
+ */
+export const forgetChats = (userId: string | mongoose.Types.ObjectId) =>
+  ChatSession.updateMany({ userId }, { $set: { messages: [], refs: [] } });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticate, assertSameOrigin } from "@/lib/auth/middleware";
 import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
+import { forgetChats } from "@/lib/models/ChatSession";
 import { z } from "zod";
 import { signToken } from "@/lib/auth/jwt";
 import { setSessionCookie } from "@/lib/auth/session";
@@ -150,6 +151,9 @@ export async function PATCH(req: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
+
+    // Consent withdrawn: the chat may hold summaries of the record, so it is forgotten now.
+    if (parsed.data.aiConsent === false) await forgetChats(payload.userId);
 
     // The email is a token claim, so changing it re-issues the session
     // cookie rather than handing a token back to client script.

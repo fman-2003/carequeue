@@ -251,7 +251,7 @@ function AiConsentCard({ on, onSaved }: { on: boolean; onSaved: () => void }) {
   return (
     <DataCard
       title="Tunji and your health records"
-      description="Tunji is an AI assistant. If you turn this on, it may read your health profile, medicines and visit records when you ask, or when your doctor asks it for a summary. Your doctor's private notes are never shown to you. Records are sent to the AI service only to write each answer. You can turn this off at any time."
+      description="Tunji is an AI assistant. If you turn this on, it may read your health profile, medicines and visit records when you ask, or when your doctor asks it for a summary. Your doctor's private notes are never shown to you. Records are sent to the AI service only to write each answer. You can turn this off at any time; that also clears your chat with Tunji."
     >
       <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Let Tunji read my health records">
         {CONSENT_OPTIONS.map((o) => {

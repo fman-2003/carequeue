@@ -13,7 +13,7 @@ For patients: find free slots, add a confirmed visit to the waitlist, list your 
 No. Tunji never diagnoses, prescribes or changes a medicine or a dose. Only a licensed clinician makes those decisions. In an emergency, such as chest pain, trouble breathing or heavy bleeding, go to the nearest hospital emergency unit or call 112.
 
 ## Tunji and your health records
-Tunji reads a patient's health record only if the patient turns it on in Settings, under "Tunji and your health records". It is off by default, and you can turn it off at any time. While it is off, Tunji cannot read your record for you or for your doctor. Tunji never shows a patient the doctor's private notes.
+Tunji reads a patient's health record only if the patient turns it on in Settings, under "Tunji and your health records". It is off by default, and you can turn it off at any time; that also clears your chat with Tunji. While it is off, Tunji cannot read your record for you or for your doctor. Tunji never shows a patient the doctor's private notes.
 
 ## Languages and voice notes
 Tunji can chat in English or Yorùbá. Choose the language in Settings. Voice notes work in English only, so in Yorùbá please type.
