@@ -13,9 +13,10 @@ import { handleRouteError } from "@/lib/security/errors";
  * supposed to get better as the clinic accumulates history.
  */
 
-// Training is CPU-bound and runs for longer than a normal request. Vercel
-// reads this from the build output; the ceiling depends on the plan
-// (60s on Hobby, up to 300s on Pro).
+// Training is CPU-bound and runs for longer than a normal request. With
+// Fluid compute (on in vercel.json) the Hobby plan allows up to 300
+// seconds, so this is the most Hobby gives. Without Fluid compute Hobby
+// stops functions much sooner.
 export const maxDuration = 300;
 
 export async function GET(req: NextRequest) {
