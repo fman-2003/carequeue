@@ -8,7 +8,7 @@ import {
 import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
 import Clinic from "@/lib/models/Clinic";
-import { signToken } from "@/lib/auth/jwt";
+import { reissueToken } from "@/lib/auth/jwt";
 import { setSessionCookie } from "@/lib/auth/session";
 import { handleServiceError, readJson } from "@/lib/security/errors";
 
@@ -65,13 +65,7 @@ export async function PATCH(req: NextRequest) {
 
     // clinicId is a token claim used for authorization, so the session is
     // re-issued as an httpOnly cookie rather than returned to the client.
-    const token = signToken({
-      userId: payload.userId,
-      email: payload.email,
-      role: payload.role,
-      clinicId: parsed.data.clinicId,
-      sv: payload.sv,
-    });
+    const token = reissueToken(payload, { clinicId: parsed.data.clinicId });
 
     return setSessionCookie(NextResponse.json({ clinicId: parsed.data.clinicId }), token);
   } catch (err) {

@@ -2,6 +2,7 @@
  * Every model in one list, for scripts that work on all collections
  * (index sync, seeding).
  */
+import AgentAuditLog from "@/lib/models/AgentAuditLog";
 import Appointment from "@/lib/models/Appointment";
 import ChatSession from "@/lib/models/ChatSession";
 import Clinic from "@/lib/models/Clinic";
@@ -14,11 +15,13 @@ import MedicalProfile from "@/lib/models/MedicalProfile";
 import Notification from "@/lib/models/Notification";
 import PredictionModel from "@/lib/models/PredictionModel";
 import RecordAccessLog from "@/lib/models/RecordAccessLog";
+import Setting from "@/lib/models/Setting";
 import User from "@/lib/models/User";
 import VisitRecord from "@/lib/models/VisitRecord";
 import Waitlist from "@/lib/models/Waitlist";
 
 export const ALL_MODELS = [
+  AgentAuditLog,
   Appointment,
   ChatSession,
   Clinic,
@@ -31,6 +34,7 @@ export const ALL_MODELS = [
   Notification,
   PredictionModel,
   RecordAccessLog,
+  Setting,
   User,
   VisitRecord,
   Waitlist,

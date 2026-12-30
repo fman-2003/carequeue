@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { anthropic, thinkingOff } from "@/lib/ai/anthropic";
-import { CHAT_RULES } from "@/lib/services/chat/prompt";
+import { systemRules } from "@/lib/ai/agent/prompt";
 import { createMarkerFilter } from "@/lib/services/chat/markers";
 import { addDays, weekday } from "@/lib/utils/time";
 import type { Language } from "@/lib/constants";
@@ -58,7 +58,10 @@ const MODELS = [
   { id: "claude-sonnet-5-5", name: "Sonnet 5.5", price: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
 ];
 
-/** A fixed, made-up patient context in the same format as lib/services/chat/context.ts. */
+/**
+ * A fixed, made-up patient context. The free slots are given here, as if
+ * find_free_slots had already run, so the eval needs no tools.
+ */
 function contextFor(language: Language) {
   const today = "2026-12-03"; // a Thursday
   const doctors = ["Dr Funmi Adebayo", "Dr Tunde Ola", "Dr Ngozi Eze"];
@@ -84,7 +87,7 @@ function contextFor(language: Language) {
     "PREFERRED DOCTOR: none",
     "ACTIVE BOOKINGS: Thu 10 Dec 09:00 with Dr Funmi Adebayo (pending)",
     "",
-    "FREE SLOTS (next 14 days)",
+    "FREE SLOTS (already looked up with find_free_slots, next 14 days)",
     ...lines,
   ].join("\n");
 }
@@ -99,7 +102,7 @@ async function ask(model: string, item: Case, totals: Record<string, number>): P
       thinking: thinkingOff(model),
       output_config: { effort: "low" },
       system: [
-        { type: "text", text: CHAT_RULES, cache_control: { type: "ephemeral" } },
+        { type: "text", text: systemRules("patient"), cache_control: { type: "ephemeral" } },
         { type: "text", text: contextFor(item.language), cache_control: { type: "ephemeral" } },
       ],
       messages: [{ role: "user", content: item.text }],

@@ -6,13 +6,14 @@ const mocks = vi.hoisted(() => ({
   clinic: { findOne: vi.fn(), findByIdAndUpdate: vi.fn(), exists: vi.fn() },
   inviteCode: { findOneAndUpdate: vi.fn(), updateOne: vi.fn() },
   signToken: vi.fn(),
+  signMfaToken: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ connectDB: mocks.connectDB }));
 vi.mock("@/lib/models/User", () => ({ default: mocks.user }));
 vi.mock("@/lib/models/Clinic", () => ({ default: mocks.clinic }));
 vi.mock("@/lib/models/InviteCode", () => ({ default: mocks.inviteCode }));
-vi.mock("@/lib/auth/jwt", () => ({ signToken: mocks.signToken }));
+vi.mock("@/lib/auth/jwt", () => ({ signToken: mocks.signToken, signMfaToken: mocks.signMfaToken }));
 
 import { loginUser, signupUser } from "../auth.service";
 
@@ -24,6 +25,7 @@ describe("auth service", () => {
   beforeEach(() => {
     mocks.connectDB.mockResolvedValue(undefined);
     mocks.signToken.mockReturnValue("signed-token");
+    mocks.signMfaToken.mockReturnValue("mfa-token");
   });
 
   describe("signupUser", () => {
@@ -75,8 +77,10 @@ describe("auth service", () => {
       mocks.clinic.exists.mockResolvedValue({ _id: "clinic-1" });
       mocks.user.create.mockImplementation(async (doc) => ({ ...doc, _id: { toString: () => "doctor-1" }, clinicId: { toString: () => "clinic-1" } }));
 
-      const result = await signupUser(doctorInput);
-      expect(result.user.clinicId).toBe("clinic-1");
+      // A doctor gets the code step (set up an app), never a session yet.
+      await expect(signupUser(doctorInput)).resolves.toEqual({ mfa: "setup", mfaToken: "mfa-token" });
+      expect(mocks.signToken).not.toHaveBeenCalled();
+      expect(mocks.user.create.mock.calls[0][0]).toMatchObject({ clinicId: "clinic-1" });
       // Only an unused, unexpired code matches.
       expect(mocks.inviteCode.findOneAndUpdate.mock.calls[0][0]).toMatchObject({ code: "CQ-ABC123", usedBy: null });
     });
@@ -114,6 +118,17 @@ describe("auth service", () => {
     it("returns a token only after awaiting password comparison", async () => {
       mocks.user.findOne.mockReturnValue({ select: vi.fn().mockResolvedValue({ _id: "user-1", name: "Ada", email: "ada@test.com", role: "patient", comparePassword: vi.fn().mockResolvedValue(true) }) });
       await expect(loginUser({ email: "ada@test.com", password: "secretpass1" })).resolves.toMatchObject({ token: "signed-token", user: { id: "user-1" } });
+    });
+
+    it("sends a doctor or admin to the code step, never straight to a session", async () => {
+      const staff = (role: string, mfaEnabledAt: Date | null) => ({
+        select: vi.fn().mockResolvedValue({ _id: "user-2", email: "doc@test.com", role, sessionVersion: 3, mfaEnabledAt, comparePassword: vi.fn().mockResolvedValue(true) }),
+      });
+      mocks.user.findOne.mockReturnValueOnce(staff("doctor", null)).mockReturnValueOnce(staff("admin", new Date()));
+      await expect(loginUser({ email: "doc@test.com", password: "secretpass1" })).resolves.toEqual({ mfa: "setup", mfaToken: "mfa-token" });
+      await expect(loginUser({ email: "doc@test.com", password: "secretpass1" })).resolves.toEqual({ mfa: "verify", mfaToken: "mfa-token" });
+      expect(mocks.signMfaToken).toHaveBeenCalledWith({ userId: "user-2", sv: 3 });
+      expect(mocks.signToken).not.toHaveBeenCalled();
     });
   });
 });

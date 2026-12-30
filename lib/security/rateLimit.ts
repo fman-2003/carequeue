@@ -121,6 +121,8 @@ export function enforceRateLimit(
 export const RATE_LIMITS = {
   /** Credential stuffing / password guessing. */
   login: { limit: 8, windowMs: 15 * 60 * 1000 },
+  /** Guessing the 6-digit code. The database lock (5 wrong codes) is the real limit. */
+  mfa: { limit: 10, windowMs: 15 * 60 * 1000 },
   /** Automated account creation. */
   signup: { limit: 5, windowMs: 60 * 60 * 1000 },
   /** Reset link requests from one IP. Each one can send an email. */

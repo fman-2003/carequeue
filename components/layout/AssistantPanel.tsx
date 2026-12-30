@@ -11,10 +11,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { logVoiceTiming, startTimer } from "@/lib/utils/voiceMetrics";
 import { api, ApiError, fetcher } from "@/lib/hooks/fetcher";
 import { streamChat } from "@/lib/hooks/chatStream";
-import { CHAT_TEXT } from "@/lib/i18n/chat";
+import { CHAT_TEXT, greetingFor } from "@/lib/i18n/chat";
 import { cn } from "@/lib/utils";
 import type { Language } from "@/lib/constants";
-import type { ChatSuggestion } from "@/lib/services/chat.service";
+import type { ChatAction } from "@/lib/ai/agent/actions";
 
 type Message = {
   id: number;
@@ -29,21 +29,24 @@ const GREETING_ID = 0;
 const DRAFT_ID = -1;
 
 /**
- * The patient's booking assistant, in a side sheet opened from the top bar.
+ * Tunji, the assistant for every role, in a side sheet opened from the top bar.
  * Replies stream in from /api/chat; the conversation is kept on the server,
- * so this only holds what is on screen. Suggested slots book in one tap.
- * Voice: the mic types what you say (English or Yoruba). Replies are text only.
+ * so this only holds what is on screen. What Tunji may do for each role is
+ * decided on the server. Tunji never acts by itself: it offers buttons
+ * (Book, Join waitlist, Confirm...) and the user's tap calls the app's
+ * normal API route, which checks everything again.
+ * Voice: in English, the mic types what you say. Replies are text only.
  */
-export default function AISchedulingPanel() {
-  const { id: userId, clinicId } = useSession();
+export default function AssistantPanel() {
+  const { role } = useSession();
   const { mutate: refresh } = useSWRConfig();
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState<string | null>(null); // the reply as it streams in
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [suggestions, setSuggestions] = useState<ChatSuggestion[]>([]);
-  const [booking, setBooking] = useState<string | null>(null);
+  const [actions, setActions] = useState<ChatAction[]>([]);
+  const [running, setRunning] = useState<string | null>(null);
   const [chosenLanguage, setChosenLanguage] = useState<Language | null>(null);
 
   const nextId = useRef(GREETING_ID + 1);
@@ -62,7 +65,7 @@ export default function AISchedulingPanel() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [messages, draft, loading, suggestions, open]);
+  }, [messages, draft, loading, actions, open]);
 
   const add = (m: Omit<Message, "id">) => {
     const id = nextId.current++;
@@ -87,11 +90,8 @@ export default function AISchedulingPanel() {
     if (fromVoice) logVoiceTiming("transcript-check", null, { edited: userMessage !== transcript });
     const elapsed = startTimer();
 
-    setSuggestions([]);
+    setActions([]);
     add({ role: "user", content: userMessage, lang: language });
-
-    // A UI hint only: the server checks the clinic itself.
-    if (!clinicId) return say(t.noClinic);
 
     setLoading(true);
     const controller = new AbortController();
@@ -107,7 +107,7 @@ export default function AISchedulingPanel() {
             reply += event.text;
             setDraft(reply);
           } else if (event.type === "done") {
-            setSuggestions(event.suggestions);
+            setActions(event.actions);
           } else {
             problem = event.message;
           }
@@ -137,21 +137,23 @@ export default function AISchedulingPanel() {
     void sendMessage(text);
   }
 
-  async function book(s: ChatSuggestion) {
-    setBooking(`${s.doctorId}|${s.date}|${s.timeSlot}`);
-    setSuggestions([]);
+  /** Runs one button: the request the server built, to one of the app's own API routes. */
+  async function runAction(action: ChatAction) {
+    if (!action.request.url.startsWith("/api/")) return; // only our own routes
+    setRunning(action.ref);
+    setActions([]);
     try {
-      await api("/api/appointments", {
-        method: "POST",
-        body: JSON.stringify({ patientId: userId, doctorId: s.doctorId, clinicId, date: s.date, timeSlot: s.timeSlot }),
+      await api(action.request.url, {
+        method: action.request.method,
+        ...(action.request.body && { body: JSON.stringify(action.request.body) }),
       });
-      say(t.booked(s.doctorName, s.date, s.timeSlot.slice(0, 5)));
-      // Lists and the overview on screen pick up the new booking.
-      void refresh((key) => typeof key === "string" && (key.startsWith("/api/appointments") || key.startsWith("/api/analytics")));
+      say(t.done[action.kind]);
+      // Lists, counts and notifications on screen pick up the change.
+      void refresh((key) => typeof key === "string" && key.startsWith("/api/") && key !== "/api/users/me");
     } catch (err) {
-      say(t.bookFailed(err instanceof ApiError ? err.message : t.failed));
+      say(t.actionFailed(err instanceof ApiError ? err.message : t.failed));
     } finally {
-      setBooking(null);
+      setRunning(null);
     }
   }
 
@@ -159,12 +161,12 @@ export default function AISchedulingPanel() {
     abortRef.current?.abort();
     setMessages([]);
     setDraft(null);
-    setSuggestions([]);
+    setActions([]);
     setInput("");
     api("/api/chat", { method: "DELETE" }).catch(() => {});
   }
 
-  const shown: Message[] = [{ id: GREETING_ID, role: "assistant", content: t.greeting, lang: language }, ...messages];
+  const shown: Message[] = [{ id: GREETING_ID, role: "assistant", content: greetingFor(language, role), lang: language }, ...messages];
   if (draft) shown.push({ id: DRAFT_ID, role: "assistant", content: draft, lang: language });
 
   return (
@@ -211,6 +213,8 @@ export default function AISchedulingPanel() {
           </div>
         </header>
 
+        <p className="border-b border-border bg-muted/50 px-4 py-2 text-xs text-muted-foreground">{t.aiNotice}</p>
+
         <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4" aria-live="polite">
           {shown.map((m) => (
             <div key={m.id} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
@@ -235,26 +239,25 @@ export default function AISchedulingPanel() {
             </div>
           )}
 
-          {/* One card per slot the assistant suggested; each books in one tap. */}
-          {suggestions.length > 0 && (
-            <section className="space-y-2 pt-1" aria-label={t.slots}>
-              <h3 className="font-sans text-xs font-medium uppercase tracking-wide text-muted-foreground">{t.slots}</h3>
-              {suggestions.map((s) => {
-                const key = `${s.doctorId}|${s.date}|${s.timeSlot}`;
-                return (
-                  <div key={key} className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{s.doctorName}</p>
-                      <p className="text-[13px] text-muted-foreground tabular-nums">
-                        {t.day(s.date)} · {s.timeSlot.slice(0, 5)}
-                      </p>
-                    </div>
-                    <Button size="sm" onClick={() => book(s)} disabled={!!booking}>
-                      {booking === key ? t.booking : t.book}
-                    </Button>
+          {/* One card per action Tunji offered; nothing happens until the user taps. */}
+          {actions.length > 0 && (
+            <section className="space-y-2 pt-1" aria-label={t.actions}>
+              <h3 className="font-sans text-xs font-medium uppercase tracking-wide text-muted-foreground">{t.actions}</h3>
+              {actions.map((a) => (
+                <div key={a.ref} className="flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">{a.name}</p>
+                    <p className="text-[13px] text-muted-foreground tabular-nums">
+                      {a.kind === "revoke_invite" && a.date
+                        ? t.expires(a.date)
+                        : [a.date && t.day(a.date), a.time, a.note].filter(Boolean).join(" · ")}
+                    </p>
                   </div>
-                );
-              })}
+                  <Button size="sm" variant={a.kind === "decline_request" || a.kind === "revoke_invite" ? "outline" : "default"} onClick={() => runAction(a)} disabled={!!running}>
+                    {running === a.ref ? t.working : t.button[a.kind]}
+                  </Button>
+                </div>
+              ))}
             </section>
           )}
 
@@ -283,7 +286,8 @@ export default function AISchedulingPanel() {
               <SendHorizontal />
             </Button>
           </div>
-          {VOICE_ENABLED && (
+          {/* Voice notes are English only; in Yoruba the patient types. */}
+          {VOICE_ENABLED && language === "en" && (
             <VoiceControls
               active={open}
               disabled={loading}
@@ -292,7 +296,6 @@ export default function AISchedulingPanel() {
                 expectedTranscriptRef.current = next.trim();
                 setInput(next);
               }}
-              language={language}
             />
           )}
           <p className="mt-2 hidden text-xs text-muted-foreground sm:block">{t.hint}</p>

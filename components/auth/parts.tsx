@@ -149,7 +149,12 @@ export function useAuthPost(url: string, onDone?: () => void) {
     setLoading(true);
     setError("");
     try {
-      await api(url, { method: "POST", body: JSON.stringify(body) });
+      const data = await api<{ mfa?: "setup" | "verify" }>(url, { method: "POST", body: JSON.stringify(body) });
+      // Doctors and admins: the password was right, now the code step.
+      if (data.mfa) {
+        router.replace("/two-step");
+        return;
+      }
       if (onDone) {
         onDone();
         setLoading(false);

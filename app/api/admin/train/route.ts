@@ -12,7 +12,7 @@ import {
 import { enforceRateLimit } from "@/lib/security/rateLimit";
 import { handleRouteError } from "@/lib/security/errors";
 
-// Training runs longer than a normal request; see the retrain cron.
+// Training runs longer than a normal request; see the retrain cron (300 s is the Hobby maximum with Fluid compute).
 export const maxDuration = 300;
 
 export async function POST(req: NextRequest) {

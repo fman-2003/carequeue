@@ -8,6 +8,8 @@ try {
   // CI passes the variables directly.
 }
 process.env.NOTIFICATIONS_DISABLED = "1";
+// A test-only key for the encrypted visit fields, unless .env.local has one.
+process.env.FIELD_ENCRYPTION_KEY ??= Buffer.from("test-only-key-for-carequeue-test").toString("base64");
 
 const uri = process.env.MONGODB_URI;
 // Never the app's own database: these tests delete everything they touch.

@@ -59,11 +59,9 @@ function microphoneErrorMessage(err: unknown): string {
 
 interface Options {
   onTranscript: (text: string) => void;
-  /** "yo" sends the clip to the Yoruba speech model (Spitch); otherwise English. */
-  language?: string;
 }
 
-export function useVoiceRecorder({ onTranscript, language = "en" }: Options) {
+export function useVoiceRecorder({ onTranscript }: Options) {
   const [status, setStatus] = useState<VoiceStatus>("idle");
   const [error, setError] = useState("");
 
@@ -82,11 +80,9 @@ export function useVoiceRecorder({ onTranscript, language = "en" }: Options) {
   const abortRef = useRef<AbortController | null>(null);
   const startedAtRef = useRef(0);
   const onTranscriptRef = useRef(onTranscript);
-  const languageRef = useRef(language);
 
   useEffect(() => {
     onTranscriptRef.current = onTranscript;
-    languageRef.current = language;
   });
 
   const update = useCallback((next: VoiceStatus) => {
@@ -121,7 +117,6 @@ export function useVoiceRecorder({ onTranscript, language = "en" }: Options) {
       try {
         const form = new FormData();
         form.append("audio", blob, "voice");
-        form.append("language", languageRef.current);
 
         const res = await fetch("/api/voice/transcribe", {
           method: "POST",

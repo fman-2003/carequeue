@@ -9,7 +9,10 @@ import {
   validateAvatar,
   sanitizeFileName,
 } from "@/lib/security/fileValidation";
-import { signToken, verifyToken } from "@/lib/auth/jwt";
+import jwt from "jsonwebtoken";
+import { NextResponse } from "next/server";
+import { reissueToken, signMfaToken, signToken, verifyMfaToken, verifyToken } from "@/lib/auth/jwt";
+import { setSessionCookie } from "@/lib/auth/session";
 import { handleServiceError } from "@/lib/security/errors";
 
 const request = (headers: Record<string, string>) =>
@@ -172,6 +175,30 @@ describe("JWT hardening", () => {
     const valid = signToken(payload);
     const tampered = valid.slice(0, valid.lastIndexOf(".")) + ".AAAAAAAA";
     expect(() => verifyToken(tampered)).toThrow();
+  });
+
+  it("refuses a doctor or admin session that skipped the second step", () => {
+    for (const role of ["doctor", "admin"]) {
+      expect(() => verifyToken(signToken({ ...payload, role }))).toThrow("Two-step sign-in required");
+      expect(verifyToken(signToken({ ...payload, role, mfa: true })).mfa).toBe(true);
+    }
+    expect(verifyToken(signToken(payload)).mfa).toBeUndefined();
+  });
+
+  it("keeps staff sessions to 8 hours, cookie included, and every claim on a re-issue", () => {
+    const token = signToken({ ...payload, role: "admin", mfa: true });
+    const { iat, exp } = jwt.decode(token) as { iat: number; exp: number };
+    expect(exp - iat).toBeLessThanOrEqual(8 * 60 * 60);
+    const maxAge = setSessionCookie(NextResponse.json({}), token).cookies.get("cq_session")?.maxAge ?? 0;
+    expect(maxAge).toBeGreaterThan(8 * 60 * 60 - 5);
+    expect(maxAge).toBeLessThanOrEqual(8 * 60 * 60);
+    expect(verifyToken(reissueToken(verifyToken(token), { clinicId: "c2" }))).toMatchObject({ role: "admin", mfa: true, clinicId: "c2" });
+  });
+
+  it("never lets the code-step token pass as a session, or the other way round", () => {
+    expect(() => verifyToken(signMfaToken({ userId: payload.userId, sv: 0 }))).toThrow();
+    expect(() => verifyMfaToken(signToken(payload))).toThrow();
+    expect(verifyMfaToken(signMfaToken({ userId: payload.userId, sv: 2 }))).toEqual({ userId: payload.userId, sv: 2 });
   });
 
   it("rejects a token whose payload was edited", () => {

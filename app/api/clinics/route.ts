@@ -7,7 +7,7 @@ import {
 } from "@/lib/auth/middleware";
 import { createClinicSchema } from "@/lib/validations/clinic.schema";
 import { createClinic } from "@/lib/services/clinic.service";
-import { signToken } from "@/lib/auth/jwt";
+import { reissueToken } from "@/lib/auth/jwt";
 import { setSessionCookie } from "@/lib/auth/session";
 import { handleServiceError, readJson } from "@/lib/security/errors";
 
@@ -41,13 +41,7 @@ export async function POST(req: NextRequest) {
 
     const clinic = await createClinic(parsed.data, payload.userId);
 
-    const token = signToken({
-      userId: payload.userId,
-      email: payload.email,
-      role: payload.role,
-      clinicId: clinic._id.toString(),
-      sv: payload.sv,
-    });
+    const token = reissueToken(payload, { clinicId: clinic._id.toString() });
 
     return setSessionCookie(
       NextResponse.json({ clinic }, { status: 201 }),

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { signupSchema } from "@/lib/validations/auth.schema";
 import { signupUser } from "@/lib/services/auth.service";
-import { setSessionCookie } from "@/lib/auth/session";
+import { signInResponse } from "@/lib/auth/session";
 import { assertSameOrigin } from "@/lib/auth/middleware";
 import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
 import { handleServiceError, readJson } from "@/lib/security/errors";
@@ -27,10 +27,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { token, user } = await signupUser(parsed.data);
-
-    const response = NextResponse.json({ user }, { status: 201 });
-    return setSessionCookie(response, token);
+    // A new doctor or admin sets up the authenticator app next.
+    return signInResponse(await signupUser(parsed.data), 201);
   } catch (error) {
     return handleServiceError("auth/signup", error, 400);
   }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authenticate, assertSameOrigin, requireRole } from "@/lib/auth/middleware";
+import { authenticate, assertSameOrigin } from "@/lib/auth/middleware";
 import { chatSchema } from "@/lib/validations/chat.schema";
 import { clearChat, prepareChatTurn, streamChatReply } from "@/lib/services/chat.service";
 import { enforceRateLimit, RATE_LIMITS } from "@/lib/security/rateLimit";
@@ -10,8 +10,10 @@ export const maxDuration = 60;
 
 /**
  * POST /api/chat  { message, language }
+ * Tunji, for every role. What each role may do is decided by its tools
+ * (lib/ai/agent/registry.ts), not here.
  * Streams the reply as newline-delimited JSON: {"type":"text","text":"..."}
- * pieces, then one {"type":"done","suggestions":[...]} (or "error").
+ * pieces, then one {"type":"done","actions":[...]} (or "error").
  */
 export async function POST(req: NextRequest) {
   const originError = assertSameOrigin(req);
@@ -19,9 +21,6 @@ export async function POST(req: NextRequest) {
 
   const { payload, error } = await authenticate(req);
   if (error) return error;
-
-  const roleError = requireRole(payload.role, ["patient"]);
-  if (roleError) return roleError;
 
   const limited = enforceRateLimit(req, "chat", RATE_LIMITS.chat, payload.userId);
   if (limited) return limited;
@@ -67,9 +66,6 @@ export async function DELETE(req: NextRequest) {
 
   const { payload, error } = await authenticate(req);
   if (error) return error;
-
-  const roleError = requireRole(payload.role, ["patient"]);
-  if (roleError) return roleError;
 
   try {
     await clearChat(payload);

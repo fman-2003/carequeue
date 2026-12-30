@@ -19,7 +19,7 @@ export interface IClinic extends Document {
 
 const ClinicSchema = new Schema<IClinic>(
   {
-    name: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true, maxlength: 100 },
     address: { type: String, required: true },
     phone: { type: String, required: true },
     email: { type: String, required: true, lowercase: true, trim: true, unique: true },

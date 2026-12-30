@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticate, assertSameOrigin } from "@/lib/auth/middleware";
 import { connectDB } from "@/lib/db";
 import User from "@/lib/models/User";
+import { forgetChats } from "@/lib/models/ChatSession";
 import { z } from "zod";
-import { signToken } from "@/lib/auth/jwt";
+import { reissueToken } from "@/lib/auth/jwt";
 import { setSessionCookie } from "@/lib/auth/session";
 import { validateAvatar } from "@/lib/security/fileValidation";
 import { uploadAvatar } from "@/lib/services/storage.service";
@@ -32,6 +33,8 @@ const updateProfileSchema = z
       .transform(toE164)
       .optional(),
     preferredLanguage: z.enum(LANGUAGES).optional(),
+    /** Patients only: let Tunji read their health records (stored as the time they agreed). */
+    aiConsent: z.boolean().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "No fields to update",
@@ -104,7 +107,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ user });
     }
 
-    // JSON update — name, email, phone, language
+    // JSON update — name, email, phone, language, AI consent
     const body = await readJson(req);
     const parsed = updateProfileSchema.safeParse(body);
 
@@ -118,17 +121,24 @@ export async function PATCH(req: NextRequest) {
     await connectDB();
 
     /**
-     * Only these four fields reach the update. The schema strips
-     * everything else, so role, clinicId, isVerified, and password stay
-     * out of reach of a profile edit.
+     * Only these fields reach the update. The schema strips everything
+     * else, so role, clinicId, isVerified, and password stay out of reach
+     * of a profile edit.
      */
-    const update: Record<string, string> = {};
+    const update: Record<string, string | Date | null> = {};
     if (parsed.data.name) update.name = parsed.data.name;
     if (parsed.data.email) update.email = parsed.data.email;
     if (parsed.data.phone) update.phone = parsed.data.phone;
     if (parsed.data.preferredLanguage) update.preferredLanguage = parsed.data.preferredLanguage;
+    if (parsed.data.aiConsent !== undefined) {
+      // The consent is the patient's own: staff records are never read by Tunji.
+      if (payload.role !== "patient") {
+        return NextResponse.json({ error: "Only patients can change this setting" }, { status: 403 });
+      }
+      update.aiConsentAt = parsed.data.aiConsent ? new Date() : null;
+    }
 
-    if (update.phone && (await isPhoneTaken(update.phone, payload.userId))) {
+    if (parsed.data.phone && (await isPhoneTaken(parsed.data.phone, payload.userId))) {
       return NextResponse.json({ error: "That email or phone number is already in use" }, { status: 409 });
     }
 
@@ -142,16 +152,13 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
+    // Consent withdrawn: the chat may hold summaries of the record, so it is forgotten now.
+    if (parsed.data.aiConsent === false) await forgetChats(payload.userId);
+
     // The email is a token claim, so changing it re-issues the session
     // cookie rather than handing a token back to client script.
     if (parsed.data.email && parsed.data.email !== payload.email) {
-      const token = signToken({
-        userId: payload.userId,
-        email: parsed.data.email,
-        role: payload.role,
-        clinicId: payload.clinicId,
-        sv: payload.sv,
-      });
+      const token = reissueToken(payload, { email: parsed.data.email });
 
       return setSessionCookie(NextResponse.json({ user }), token);
     }

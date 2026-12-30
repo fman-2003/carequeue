@@ -8,6 +8,7 @@ import {
   CalendarPlus,
   CalendarX,
   Hourglass,
+  Siren,
   Stethoscope,
   UserCheck,
   UserMinus,
@@ -33,6 +34,7 @@ const ICONS: Record<NotificationType, LucideIcon> = {
   appointment_request: CalendarPlus,
   appointment_booked: CalendarClock,
   appointment_confirmed: CalendarCheck,
+  visit_reminder: CalendarClock,
   high_risk_check_in: CalendarClock,
   appointment_cancelled_patient: CalendarX,
   appointment_cancelled_doctor: CalendarX,
@@ -45,6 +47,7 @@ const ICONS: Record<NotificationType, LucideIcon> = {
   doctor_request_declined: UserX,
   doctor_request_expired: UserX,
   patient_left: UserMinus,
+  patient_urgent: Siren,
 };
 
 const WHATSAPP_NOTE: Record<string, string> = {

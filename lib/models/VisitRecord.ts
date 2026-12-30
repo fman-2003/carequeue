@@ -1,4 +1,8 @@
 import mongoose, { Schema, Document } from "mongoose";
+import { encryptFields } from "@/lib/security/fieldEncryption";
+
+/** The medical free text, stored encrypted (lib/security/fieldEncryption.ts). */
+export const ENCRYPTED_VISIT_FIELDS = ["chiefComplaint", "diagnosis", "clinicalNotes", "treatmentPlan"] as const;
 
 export interface IVisitRecord extends Document {
   appointmentId: mongoose.Types.ObjectId;
@@ -77,6 +81,7 @@ const VisitRecordSchema = new Schema<IVisitRecord>(
 );
 
 VisitRecordSchema.index({ patientId: 1, createdAt: -1 });
+encryptFields(VisitRecordSchema, ENCRYPTED_VISIT_FIELDS);
 
 export default mongoose.models.VisitRecord ||
   mongoose.model<IVisitRecord>("VisitRecord", VisitRecordSchema);

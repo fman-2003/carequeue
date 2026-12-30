@@ -2,7 +2,7 @@ import { z } from "zod";
 import { NG_PHONE } from "@/lib/constants";
 
 export const createClinicSchema = z.object({
-  name: z.string().min(2, "Clinic name too short"),
+  name: z.string().trim().min(2, "Clinic name too short").max(100, "Clinic name too long"),
   address: z.string().min(5, "Address too short"),
   phone: z
     .string()

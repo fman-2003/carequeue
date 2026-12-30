@@ -46,10 +46,8 @@ export async function transcribeAudio(
     });
 
     if (!response.ok) {
-      const detail = (await response.text().catch(() => "")).slice(0, 300);
-      console.error(
-        `[transcription] Groq returned ${response.status}: ${detail}`,
-      );
+      // The status only: a response body could repeat what was said.
+      console.error(`[transcription] Groq returned ${response.status}`);
 
       if (response.status === 429) {
         throw new AppError(
@@ -64,7 +62,7 @@ export async function transcribeAudio(
     return typeof data.text === "string" ? data.text.trim() : "";
   } catch (err) {
     if (err instanceof AppError) throw err;
-    console.error("[transcription] request failed", err);
+    console.error("[transcription] request failed", err instanceof Error ? err.name : "unknown");
     throw new AppError("Voice transcription failed. Please try again.", 502);
   } finally {
     clearTimeout(timer);

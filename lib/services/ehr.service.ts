@@ -103,7 +103,7 @@ export async function removeMedication(patientId: string, medicationId: string) 
 }
 
 // VISIT RECORDS
-export async function getVisitRecords(patientId: string, { withNotes = true } = {}) {
+export async function getVisitRecords(patientId: string, { withNotes = true, limit = 0 } = {}) {
   await connectDB();
 
   // Every clinic's records, newest first: the record follows the patient.
@@ -115,6 +115,7 @@ export async function getVisitRecords(patientId: string, { withNotes = true } = 
     .populate("clinicId", "name")
     .populate("appointmentId", "date timeSlot")
     .sort({ createdAt: -1 })
+    .limit(limit) // 0 means no limit
     .lean();
 }
 

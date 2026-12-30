@@ -66,7 +66,7 @@ export async function canDoctorSeePatient(doctorId: string, clinicId: string | u
  * minutes count once, so paging through a chart is one entry.
  * Never blocks or fails the request it belongs to.
  */
-export function logRecordAccess(payload: TokenPayload, patientId: string, resource: AccessResource) {
+export function logRecordAccess(payload: Pick<TokenPayload, "userId" | "role" | "clinicId">, patientId: string, resource: AccessResource) {
   if (payload.role !== "doctor") return;
   const since = new Date(Date.now() - 15 * 60 * 1000);
   RecordAccessLog.updateOne(

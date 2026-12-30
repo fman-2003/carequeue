@@ -7,9 +7,24 @@
 export const ROLES = ["admin", "doctor", "patient"] as const;
 export type UserRole = (typeof ROLES)[number];
 
-/** English or Yoruba, for the AI assistant and notifications. */
+/** Roles that must sign in with a second step (an authenticator app code) and get shorter sessions. */
+export const STAFF_ROLES: readonly UserRole[] = ["doctor", "admin"];
+export const isStaff = (role: string) => (STAFF_ROLES as readonly string[]).includes(role);
+
+/** English or Yoruba, for Tunji (the AI assistant) only. Notifications and the rest of the app are in English. */
 export const LANGUAGES = ["en", "yo"] as const;
 export type Language = (typeof LANGUAGES)[number];
+
+/** The sex field of the health profile. */
+export const SEXES = ["male", "female"] as const;
+export type Sex = (typeof SEXES)[number];
+
+/**
+ * What a Tunji button can do. Tunji only offers; the user taps the button,
+ * and the normal API route for that action runs with all its checks.
+ */
+export const ACTION_KINDS = ["book", "join_waitlist", "confirm_visit", "accept_request", "decline_request", "revoke_invite"] as const;
+export type ActionKind = (typeof ACTION_KINDS)[number];
 
 /** How long a password reset link works. */
 export const RESET_LINK_MINUTES = 30;

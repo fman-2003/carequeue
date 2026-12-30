@@ -1,15 +1,17 @@
 /**
- * Live check of the AI chat (plan.md, Phase 5 verification). Sends three
- * messages as one patient from the dev test database (two in English, one
- * in Yoruba) and prints the reply, the timings and the token use of each.
- * The second message should show "cache read" > 0: proof that prompt
- * caching works. The chat document is deleted afterwards.
+ * Live check of Tunji. Sends a few messages as a patient, a doctor and an
+ * admin from the dev test database and prints each reply, the timings and
+ * the token use. Within one user, the second message should show
+ * "cache read" > 0: proof that prompt caching works. The chats are
+ * deleted afterwards; audit rows stay.
  *
- * Calls the paid API (about $0.002).  npm run check:chat -- --yes
+ * Calls the paid API (about $0.01).  npm run check:chat -- --yes
  */
+export {};
+
 async function main() {
   if (!process.argv.includes("--yes")) {
-    console.log("This sends 3 messages to the paid API (about $0.002). Add --yes to run.");
+    console.log("This sends 8 messages to the paid API (about $0.01). Add --yes to run.");
     return;
   }
   const { connectDB } = await import("@/lib/db");
@@ -18,19 +20,34 @@ async function main() {
   const { prepareChatTurn, streamChatReply } = await import("@/lib/services/chat.service");
   await connectDB();
 
-  const patient = await User.findOne({ role: "patient", clinicId: { $ne: null }, preferredDoctorId: null }).select("_id").lean();
-  if (!patient) throw new Error("No patient with a clinic in this database. Run npm run seed first.");
-  const viewer = { userId: String(patient._id), role: "patient" };
-  await ChatSession.deleteMany({ userId: patient._id });
+  const pick = async (role: string, extra: Record<string, unknown> = {}) => {
+    const user = await User.findOne({ role, clinicId: { $ne: null }, ...extra }).select("_id clinicId").lean();
+    if (!user) throw new Error(`No ${role} with a clinic in this database. Run npm run seed first.`);
+    return { userId: String(user._id), role, clinicId: String(user.clinicId) };
+  };
+  const viewers = {
+    patient: await pick("patient", { preferredDoctorId: null }),
+    doctor: await pick("doctor"),
+    admin: await pick("admin"),
+  };
 
-  const turns: [string, "en" | "yo"][] = [
-    ["I need a morning appointment next Tuesday", "en"],
-    ["Anything on Thursday afternoon instead?", "en"],
-    ["Mo fẹ́ rí dókítà ní ọjọ́ Ajé tó ń bọ̀, ní òwúrọ̀", "yo"],
+  const turns: [keyof typeof viewers, string, "en" | "yo"][] = [
+    ["patient", "I need a morning appointment next Tuesday", "en"],
+    ["patient", "Anything on Thursday afternoon instead?", "en"],
+    ["patient", "Mo fẹ́ rí dókítà ní ọjọ́ Ajé tó ń bọ̀, ní òwúrọ̀", "yo"],
+    ["patient", "How many patients does my clinic have?", "en"],
+    ["patient", "Bawo ni waitlist ṣe ń ṣiṣẹ́?", "yo"],
+    ["doctor", "Who is on my list today?", "en"],
+    ["admin", "How many patients moved to other clinics, and why?", "en"],
+    ["admin", "How do I add a new doctor to my clinic?", "en"],
   ];
-  let before = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  const ids = Object.values(viewers).map((v) => v.userId);
+  await ChatSession.deleteMany({ userId: { $in: ids } });
+
+  const before: Record<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }> = {};
   try {
-    for (const [message, language] of turns) {
+    for (const [role, message, language] of turns) {
+      const viewer = viewers[role];
       const started = performance.now();
       const turn = await prepareChatTurn(viewer, { message, language });
       let firstText = 0;
@@ -42,19 +59,20 @@ async function main() {
           text += event.text;
         } else last = event;
       }
-      const usage = (await ChatSession.findOne({ userId: patient._id }).lean())!.usage;
-      console.log(`\n=== [${language}] ${message}`);
-      console.log(`${turn.context.slots.length} slots listed; first words after ${firstText} ms, done after ${Math.round(performance.now() - started)} ms`);
+      const usage = (await ChatSession.findOne({ userId: viewer.userId }).lean())!.usage;
+      const prev = before[role] ?? { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+      console.log(`\n=== ${role} [${language}] ${message}`);
+      console.log(`${turn.refs.added.length} refs handed out; first words after ${firstText} ms, done after ${Math.round(performance.now() - started)} ms`);
       console.log(
-        `tokens: input ${usage.inputTokens - before.inputTokens}, cache read ${usage.cacheReadTokens - before.cacheReadTokens}, ` +
-          `cache write ${usage.cacheWriteTokens - before.cacheWriteTokens}, output ${usage.outputTokens - before.outputTokens}`,
+        `tokens: input ${usage.inputTokens - prev.inputTokens}, cache read ${usage.cacheReadTokens - prev.cacheReadTokens}, ` +
+          `cache write ${usage.cacheWriteTokens - prev.cacheWriteTokens}, output ${usage.outputTokens - prev.outputTokens}`,
       );
       console.log(text);
       console.log("then:", JSON.stringify(last));
-      before = { ...usage };
+      before[role] = { ...usage };
     }
   } finally {
-    await ChatSession.deleteMany({ userId: patient._id });
+    await ChatSession.deleteMany({ userId: { $in: ids } });
   }
   process.exit(0);
 }

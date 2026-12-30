@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { trainModel } from "@/lib/services/prediction.service";
-import { safeCompare } from "@/lib/security/secrets";
+import { rejectUnlessCron } from "@/lib/security/cron";
 import { handleRouteError } from "@/lib/security/errors";
 
 /**
@@ -13,25 +13,15 @@ import { handleRouteError } from "@/lib/security/errors";
  * supposed to get better as the clinic accumulates history.
  */
 
-// Training is CPU-bound and runs for longer than a normal request. Vercel
-// reads this from the build output; the ceiling depends on the plan
-// (60s on Hobby, up to 300s on Pro).
+// Training is CPU-bound and runs for longer than a normal request. With
+// Fluid compute (on in vercel.json) the Hobby plan allows up to 300
+// seconds, so this is the most Hobby gives. Without Fluid compute Hobby
+// stops functions much sooner.
 export const maxDuration = 300;
 
 export async function GET(req: NextRequest) {
-  const expected = process.env.CRON_SECRET;
-
-  if (!expected) {
-    console.error("[cron/retrain-model] CRON_SECRET is not configured");
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  // Constant-time comparison, and it fails closed when the secret is
-  // missing rather than matching the literal "Bearer undefined".
-  const authHeader = req.headers.get("authorization") ?? "";
-  if (!safeCompare(authHeader, `Bearer ${expected}`)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = rejectUnlessCron(req, "retrain-model");
+  if (denied) return denied;
 
   try {
     const result = await trainModel();

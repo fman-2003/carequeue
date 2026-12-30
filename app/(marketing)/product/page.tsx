@@ -11,7 +11,7 @@ import { WORD_ROWS } from "@/components/landing/content";
 export const metadata: Metadata = {
   title: "Product · CareQueue",
   description:
-    "How CareQueue works: booking ahead, WhatsApp reminders, a waitlist that refills freed slots, one record per patient, and an assistant that chats in English and Yorùbá.",
+    "How CareQueue works: booking ahead, WhatsApp reminders, a waitlist that refills freed slots, one record per patient, and Tunji, an assistant that chats in English and Yorùbá.",
 };
 
 export default function ProductPage() {

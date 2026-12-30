@@ -65,6 +65,16 @@ describe("authentication routes", () => {
     expect(mocks.loginUser).not.toHaveBeenCalled();
   });
 
+  it("gives a doctor or admin only the code-step cookie, never a session", async () => {
+    mocks.loginUser.mockResolvedValue({ mfa: "verify", mfaToken: "mfa-token" });
+    const response = await login(jsonRequest("http://care.test/api/auth/login", { email: "doc@test.com", password: "secretpass1" }) as never);
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ mfa: "verify" });
+    expect(response.cookies.get("cq_mfa")).toMatchObject({ value: "mfa-token", path: "/api/auth/mfa", httpOnly: true, sameSite: "strict", maxAge: 600 });
+    // Any older session in this browser is removed.
+    expect(response.cookies.get("cq_session")).toMatchObject({ value: "", maxAge: 0 });
+  });
+
   it("maps asynchronous login failures to an unauthorized response", async () => {
     mocks.loginUser.mockRejectedValue(new Error("Invalid email or password"));
     const response = await login(

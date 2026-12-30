@@ -58,7 +58,8 @@ describe("EHR service", () => {
   describe("visit records", () => {
     it("returns visit records sorted newest first", async () => {
       const lean = vi.fn().mockResolvedValue([{ _id: "visit-1" }]);
-      const sort = vi.fn().mockReturnValue({ lean });
+      const limit = vi.fn().mockReturnValue({ lean });
+      const sort = vi.fn().mockReturnValue({ limit });
       const query = { populate: vi.fn(), sort };
       query.populate.mockReturnValue(query);
       mocks.visit.find.mockReturnValue(query);
@@ -66,6 +67,7 @@ describe("EHR service", () => {
       await expect(getVisitRecords("patient-1")).resolves.toEqual([{ _id: "visit-1" }]);
       expect(mocks.visit.find).toHaveBeenCalledWith({ patientId: "patient-1" });
       expect(sort).toHaveBeenCalledWith({ createdAt: -1 });
+      expect(limit).toHaveBeenCalledWith(0); // no limit unless asked
     });
 
     it("gets an appointment's record through the populated query", async () => {
