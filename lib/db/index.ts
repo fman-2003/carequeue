@@ -38,6 +38,14 @@ export async function connectDB() {
       .then((m) => {
         console.log("Connected to MongoDB");
         return m.connection;
+      })
+      .catch((err) => {
+        // Forget the failed attempt, so the next request tries again.
+        // Kept, it would fail every request on this server until it restarts,
+        // and with Fluid compute a server can live for hours.
+        cached.promise = null;
+        console.error("[db] connect failed:", err instanceof Error ? err.message : err);
+        throw err;
       });
   }
 
