@@ -108,8 +108,10 @@ export function enforceRateLimit(
 
   if (result.allowed) return null;
 
+  // Say how long to wait, so a blocked user knows it is a timer, not a broken account.
+  const minutes = Math.ceil(result.retryAfterSeconds / 60);
   return NextResponse.json(
-    { error: "Too many requests. Please try again shortly." },
+    { error: `Too many attempts. Please try again in ${minutes} minute${minutes === 1 ? "" : "s"}.` },
     {
       status: 429,
       headers: { "Retry-After": String(result.retryAfterSeconds) },

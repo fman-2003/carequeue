@@ -250,6 +250,52 @@
 }
 
 /*
+ * Comes in on first paint: fades in and drops 8px into place. Set --i on
+ * each part (0, 1, 2...) so they arrive one after another, 60ms apart.
+ * Plain CSS, so it runs before the page's script has loaded. It uses the
+ * `translate` property, not `transform`, so it never fights a hover scale,
+ * and `backwards` lets go of it once done, so a press nudge still works.
+ */
+@keyframes arrive {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+}
+@utility arrive {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: arrive 0.6s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 60ms);
+  }
+}
+
+/*
+ * A streak of light that sweeps across a button on hover. The streak waits
+ * off the left edge; on hover it slides past the right edge. It has no
+ * transition at rest, so on leave it jumps back unseen, ready for next time.
+ */
+@utility shine {
+  position: relative;
+  overflow: hidden;
+  &::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 40%;
+    background: linear-gradient(100deg, transparent, rgb(255 255 255 / 0.35), transparent);
+    translate: -110% 0;
+    pointer-events: none;
+  }
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    &:hover::after {
+      translate: 260% 0;
+      transition: translate 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+  }
+}
+
+/*
  * The rounded panels inset from the page edge (the Panel component). The
  * box is full width and clip-path cuts it in from the sides, with side
  * padding of the same size, so the content never moves. --open, from 0 to
