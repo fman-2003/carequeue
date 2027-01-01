@@ -8,7 +8,7 @@ import { ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Mark } from "@/components/layout/Mark";
-import { useHideOnScroll, useScrolledPast } from "@/components/motion/useHideOnScroll";
+import { useScrolledPast } from "@/components/motion/useScrolledPast";
 import { SPRING, SPRING_SNAPPY } from "@/components/motion/springs";
 import { RoleCta } from "@/components/landing/RoleCta";
 import { NAV_LINKS } from "@/components/landing/content";
@@ -50,13 +50,11 @@ function MenuLines({ open }: { open: boolean }) {
  * The public top bar.
  *  - At the top of the page it is a plain full-width bar. Once the page
  *    scrolls, it pulls in to a floating glass pill.
- *  - It slides away while reading down and comes back on the first scroll up.
  *  - A soft pill follows the pointer (or keyboard focus) from link to link.
  *  - Its parts arrive one after another on first load.
  * `signedIn` swaps "Sign in" for "Dashboard".
  */
 export function SiteNav({ signedIn }: { signedIn: boolean }) {
-  const hidden = useHideOnScroll(120);
   const floating = useScrolledPast(40);
   const pathname = usePathname();
   const router = useRouter();
@@ -89,10 +87,7 @@ export function SiteNav({ signedIn }: { signedIn: boolean }) {
   const menuItems = [...NAV_LINKS, account];
 
   return (
-    <motion.header
-      // -120%, not -100%, so the pill's shadow leaves the screen with it.
-      animate={{ y: hidden ? "-120%" : 0 }}
-      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+    <header
       // The header's height stays 72px in both shapes (h-18, or pt-2 + h-16),
       // so the page under it never jumps.
       // At the top the ground sits on the header, full width, so nothing
@@ -203,6 +198,6 @@ export function SiteNav({ signedIn }: { signedIn: boolean }) {
           </Sheet>
         </div>
       </nav>
-    </motion.header>
+    </header>
   );
 }

@@ -24,18 +24,9 @@ async function visit(page: Page, path: string) {
   });
 }
 
-/** Scrolling up a little brings back the top bar, which hides while reading down. */
-async function showTopBar(page: Page) {
-  await page.evaluate(() => window.scrollBy({ top: -150, behavior: "instant" }));
-  // Wait until it has (nearly) slid back in, so a click lands on the link.
-  await expect
-    .poll(() => page.locator("header").first().evaluate((el) => el.getBoundingClientRect().top), { timeout: 10_000 })
-    .toBeGreaterThan(-10);
-}
 
 /** Clicks a menu link: in the top bar on wide screens, in the side menu on phones. */
 async function clickMenuLink(page: Page, name: string) {
-  await showTopBar(page);
   const openMenu = page.getByRole("button", { name: "Open menu" });
   if (await openMenu.isVisible()) {
     await openMenu.click();
